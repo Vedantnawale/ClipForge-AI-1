@@ -1,0 +1,34 @@
+# Infrastructure only: MongoDB + Redis with modest resource limits.
+# App services (backend, frontend, ai-service) run natively; see README.
+services:
+  mongo:
+    image: mongo:7
+    container_name: clipforge-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - clipforge-mongo-data:/data/db
+    command: ["mongod", "--wiredTigerCacheSizeGB", "0.5"]
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  redis:
+    image: redis:7-alpine
+    container_name: clipforge-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    volumes:
+      - clipforge-redis-data:/data
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+
+volumes:
+  clipforge-mongo-data:
+  clipforge-redis-data:

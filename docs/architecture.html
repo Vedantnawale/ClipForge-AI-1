@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipForge AI — Architecture &amp; Notes</title>
+<style>
+  :root{
+    --bg:#0b1020; --bg2:#121a30; --card:#161f38; --line:#2a3657; --text:#e6ecff; --muted:#9aa7c7;
+    --fe:#4cc9f0; --be:#f9c74f; --ai:#b5e48c; --db:#f4a261; --ff:#c77dff; --rt:#80ffdb;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:radial-gradient(1200px 600px at 10% -10%,#1b2a55 0%,var(--bg) 55%);color:var(--text);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+  a{color:var(--fe);text-decoration:none}
+  code,pre{font-family:var(--mono);font-size:13px}
+  code{background:#0e1529;border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:#cfe3ff}
+  pre{background:#0e1529;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow:auto;line-height:1.5}
+  header{padding:48px 24px 24px;max-width:1180px;margin:0 auto}
+  h1{font-size:40px;margin:0 0 6px;letter-spacing:-.5px}
+  h1 span{background:linear-gradient(90deg,var(--fe),var(--rt));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{color:var(--muted);font-size:17px;max-width:820px}
+  nav{position:sticky;top:0;z-index:5;background:rgba(11,16,32,.9);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  nav ul{list-style:none;margin:0 auto;padding:0 24px;max-width:1180px;display:flex;gap:4px;overflow:auto}
+  nav a{display:block;padding:12px 12px;color:var(--muted);font-weight:600;white-space:nowrap}
+  nav a:hover{color:var(--text)}
+  main{max-width:1180px;margin:0 auto;padding:16px 24px 80px}
+  section{margin:44px 0}
+  h2{font-size:26px;margin:0 0 6px;display:flex;align-items:center;gap:10px}
+  h2 .n{font:700 13px var(--mono);color:var(--bg);background:var(--fe);border-radius:999px;padding:2px 9px}
+  h3{font-size:17px;margin:22px 0 8px;color:#cfe3ff}
+  .lead{color:var(--muted);margin:0 0 18px}
+  .grid{display:grid;gap:14px}
+  .g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+  .g3{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
+  .card h4{margin:0 0 8px;font-size:15px;display:flex;align-items:center;gap:8px}
+  .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+  .fe{--c:var(--fe)} .be{--c:var(--be)} .ai{--c:var(--ai)} .db{--c:var(--db)} .ff{--c:var(--ff)} .rt{--c:var(--rt)}
+  .tag{display:inline-block;font:600 11px var(--mono);padding:2px 8px;border-radius:999px;border:1px solid var(--c,var(--line));color:var(--c,var(--muted));margin:2px 4px 2px 0}
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  th,td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}
+  th{background:#1b2544;color:#cfe3ff;font-size:13px;letter-spacing:.3px}
+  tr:last-child td{border-bottom:0}
+  td:first-child{white-space:nowrap}
+  .wrap{overflow:auto;border-radius:12px}
+  /* architecture diagram */
+  .arch{position:relative;background:var(--bg2);border:1px solid var(--line);border-radius:16px;padding:22px;overflow:auto}
+  .arch svg{display:block;width:100%;height:auto;min-width:860px}
+  .box{fill:var(--card);stroke:var(--line);stroke-width:1.5;rx:12}
+  .lbl{fill:var(--text);font:700 14px system-ui,sans-serif}
+  .sm{fill:var(--muted);font:12px system-ui,sans-serif}
+  .mono{font-family:var(--mono);font-size:11px;fill:#cfe3ff}
+  .edge{stroke:#5a6a95;stroke-width:1.8;fill:none;marker-end:url(#arr)}
+  .edge.rt{stroke:var(--rt);stroke-dasharray:5 4}
+  .edge.q{stroke:var(--be)}
+  .edge.ai{stroke:var(--ai)}
+  .edge.db{stroke:var(--db)}
+  .elbl{font:600 11px var(--mono);fill:#b9c6ea}
+  /* pipeline */
+  .pipe{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;counter-reset:step}
+  .step{position:relative;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 14px 12px}
+  .step::before{counter-increment:step;content:counter(step);position:absolute;top:-10px;left:12px;background:var(--be);color:#1a1a1a;font:700 12px var(--mono);border-radius:999px;padding:1px 8px}
+  .step b{display:block;margin:4px 0 4px;font-size:14px}
+  .step small{color:var(--muted);display:block}
+  .step .who{margin-top:8px}
+  .kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 14px}
+  .kv div:nth-child(odd){color:var(--muted);font-family:var(--mono);font-size:12.5px}
+  .flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .flow .pill{background:#0e1529;border:1px solid var(--line);border-radius:999px;padding:5px 12px;font:600 12.5px var(--mono)}
+  .flow .ar{color:var(--muted)}
+  .note{border-left:3px solid var(--be);background:#1a2140;padding:10px 14px;border-radius:0 10px 10px 0;margin:12px 0;color:#dfe6ff}
+  details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 16px;margin:10px 0}
+  summary{cursor:pointer;font-weight:700}
+  footer{color:var(--muted);text-align:center;padding:30px;border-top:1px solid var(--line);font-size:13px}
+  @media print{body{background:#fff;color:#111} .card,table,.arch,.step,details{background:#fff;border-color:#ccc} nav{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>ClipForge AI</span> — Architecture &amp; Notes</h1>
+  <p class="sub">Local-first, CPU-only AI video clipper. Lambi video (podcast / interview / lecture) upload karo, system transcript banata hai, best moments chunta hai, vertical clips render karta hai with animated captions, layouts aur romanized Hinglish captions. Ye page batata hai: system kaise kaam karta hai, kaunsi library kis kaam ke liye hai, kaunsa code kahan hai, aur data kahan store hota hai.</p>
+  <div style="margin-top:12px">
+    <span class="tag fe">Frontend: React + Vite</span><span class="tag be">Backend: Node + Express</span><span class="tag ai">AI: Python FastAPI + faster-whisper</span><span class="tag db">Data: MongoDB + Redis + disk</span><span class="tag ff">Media: FFmpeg + libass</span><span class="tag rt">Realtime: Socket.IO</span>
+  </div>
+</header>
+<nav><ul>
+  <li><a href="#big">1. Big picture</a></li><li><a href="#arch">2. Architecture diagram</a></li><li><a href="#pipe">3. Processing pipeline</a></li>
+  <li><a href="#libs">4. Libraries</a></li><li><a href="#code">5. Code map</a></li><li><a href="#data">6. Data kahan hai</a></li>
+  <li><a href="#api">7. API</a></li><li><a href="#features">8. Features internals</a></li><li><a href="#run">9. Run &amp; test</a></li>
+</ul></nav>
+
+<main>
+
+<section id="big">
+  <h2><span class="n">1</span> Big picture</h2>
+  <p class="lead">Teen alag process chalte hain, sab ek hi laptop par. Koi paid API nahi, internet sirf pehli baar model download ke liye.</p>
+  <div class="grid g3">
+    <div class="card"><h4><span class="dot" style="background:var(--fe)"></span>Frontend (port 5173)</h4>React SPA. Pages: Dashboard, New project, Project details, Clip editor, Exports, Settings. Browser mein preview canvas + caption overlay dikhata hai, backend ko REST call karta hai, Socket.IO se live progress leta hai.</div>
+    <div class="card"><h4><span class="dot" style="background:var(--be)"></span>Backend API + Worker (port 4000)</h4>Express REST API (<code>/api/v1</code>), JWT cookie auth, MongoDB models, BullMQ queues (Redis). Worker same process mein embedded hai (<code>WORKER_EMBEDDED=true</code>) ya alag <code>node src/worker.js</code>. FFmpeg yahin se spawn hota hai.</div>
+    <div class="card"><h4><span class="dot" style="background:var(--ai)"></span>AI service (port 8001)</h4>Python FastAPI. Do kaam: (1) speech-to-text with word timestamps via faster-whisper <code>medium</code> int8 on CPU, (2) face detection via OpenCV Haar cascades for layouts. Backend isko HTTP se call karta hai.</div>
+  </div>
+  <div class="note"><b>Ek line mein flow:</b> Upload → audio extract (FFmpeg) → transcribe (whisper) → pauses detect → highlight scoring (heuristic) → clips bante hain → face detection (layout ke liye) → preview render (480p) → user editor mein tweak kare → export render (1080p, captions burned-in, no watermark).</div>
+</section>
+
+<section id="arch">
+  <h2><span class="n">2</span> Architecture diagram</h2>
+  <p class="lead">Solid arrows = HTTP/REST. Dashed = Socket.IO push. Yellow = queue jobs via Redis. Orange = DB. Green = AI service calls.</p>
+  <div class="arch">
+  <svg viewBox="0 0 1120 560" xmlns="http://www.w3.org/2000/svg">
+    <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8fa0c9"/></marker></defs>
+
+    <!-- Browser -->
+    <rect class="box" x="20" y="40" width="230" height="170"/>
+    <text class="lbl" x="38" y="68">Browser — React SPA</text>
+    <text class="sm" x="38" y="90">Vite · Tailwind · DaisyUI</text>
+    <text class="mono" x="38" y="112">store/ (Redux Toolkit)</text>
+    <text class="mono" x="38" y="130">api/client.js (axios)</text>
+    <text class="mono" x="38" y="148">useRealtime.js (socket.io)</text>
+    <text class="mono" x="38" y="166">LayoutCanvas · CaptionOverlay</text>
+    <text class="sm" x="38" y="192">:5173</text>
+
+    <!-- Backend -->
+    <rect class="box" x="390" y="20" width="360" height="260"/>
+    <text class="lbl" x="410" y="48">Backend — Node 18 / Express</text>
+    <text class="sm" x="410" y="68">:4000  /api/v1  · helmet · cors · rate-limit</text>
+    <text class="mono" x="410" y="92">routes/ auth projects videos clips exports jobs</text>
+    <text class="mono" x="410" y="110">middleware/ auth(JWT) upload(multer) rateLimit</text>
+    <text class="mono" x="410" y="128">services/ project source job export framing</text>
+    <text class="mono" x="410" y="146">lib/ ffmpeg captions layout romanize display</text>
+    <text class="mono" x="410" y="164">ai/ transcription highlight(heuristic) llm</text>
+    <rect x="410" y="182" width="320" height="84" rx="10" fill="#1b2544" stroke="#2a3657"/>
+    <text class="lbl" x="422" y="204">Worker (BullMQ)</text>
+    <text class="mono" x="422" y="224">queues/processors/ importProcessor</text>
+    <text class="mono" x="422" y="240">analyzeProcessor · renderProcessor</text>
+    <text class="sm" x="422" y="258">spawns ffmpeg / ffprobe (arg arrays, no shell)</text>
+
+    <!-- AI service -->
+    <rect class="box" x="890" y="40" width="220" height="170"/>
+    <text class="lbl" x="908" y="68">AI service — FastAPI</text>
+    <text class="sm" x="908" y="88">Python 3.10 · uvicorn :8001</text>
+    <text class="mono" x="908" y="112">transcriber.py (whisper)</text>
+    <text class="mono" x="908" y="130">medium int8 · 8 threads</text>
+    <text class="mono" x="908" y="148">faces.py (OpenCV Haar)</text>
+    <text class="mono" x="908" y="166">jobs.py (job registry)</text>
+    <text class="sm" x="908" y="192">models/ 1.5 GB weights</text>
+
+    <!-- Data stores -->
+    <rect class="box" x="60" y="360" width="220" height="150"/>
+    <text class="lbl" x="80" y="388">MongoDB  clipforge</text>
+    <text class="mono" x="80" y="412">users · projects · clips</text>
+    <text class="mono" x="80" y="430">exports · processingjobs</text>
+    <text class="sm" x="80" y="456">transcript segments + words</text>
+    <text class="sm" x="80" y="474">captions, styles, framing</text>
+    <text class="sm" x="80" y="492">mongodb://127.0.0.1:27017</text>
+
+    <rect class="box" x="330" y="360" width="200" height="150"/>
+    <text class="lbl" x="350" y="388">Redis</text>
+    <text class="mono" x="350" y="412">queue cf-processing</text>
+    <text class="mono" x="350" y="430">queue cf-render</text>
+    <text class="sm" x="350" y="456">BullMQ job state, retries,</text>
+    <text class="sm" x="350" y="474">locks, stalled detection</text>
+    <text class="sm" x="350" y="492">redis://127.0.0.1:6379</text>
+
+    <rect class="box" x="580" y="360" width="230" height="150"/>
+    <text class="lbl" x="600" y="388">Disk  MEDIA_DIR (./media)</text>
+    <text class="mono" x="600" y="412">sources/   original uploads</text>
+    <text class="mono" x="600" y="430">previews/  480p clip mp4</text>
+    <text class="mono" x="600" y="448">exports/   final 1080p mp4</text>
+    <text class="mono" x="600" y="466">tmp/       wav, ass, temp</text>
+    <text class="sm" x="600" y="492">served via authenticated routes</text>
+
+    <rect class="box" x="870" y="360" width="220" height="150"/>
+    <text class="lbl" x="890" y="388">FFmpeg / ffprobe</text>
+    <text class="sm" x="890" y="412">probe · audio extract · silence</text>
+    <text class="sm" x="890" y="430">crop/scale/stack (layouts)</text>
+    <text class="sm" x="890" y="448">subtitles= filter → libass</text>
+    <text class="sm" x="890" y="466">(ASS karaoke/pop/reveal tags)</text>
+    <text class="sm" x="890" y="492">h264 + aac mp4</text>
+
+    <!-- edges -->
+    <path class="edge" d="M250,100 L390,100"/><text class="elbl" x="262" y="92">REST /api/v1</text><text class="elbl" x="262" y="116">cookie cf_token</text>
+    <path class="edge rt" d="M390,150 L250,150"/><text class="elbl" x="262" y="142">socket.io push</text><text class="elbl" x="262" y="166">job / export updates</text>
+    <path class="edge ai" d="M750,120 L890,120"/><text class="elbl" x="762" y="112">POST /transcribe</text><text class="elbl" x="762" y="140">POST /detect-faces</text>
+    <path class="edge db" d="M460,280 L200,360"/><text class="elbl" x="250" y="330">mongoose</text>
+    <path class="edge q" d="M500,280 L440,360"/><text class="elbl" x="470" y="335">bullmq / ioredis</text>
+    <path class="edge" d="M580,280 L680,360"/><text class="elbl" x="612" y="335">fs read/write</text>
+    <path class="edge" d="M720,280 L940,360"/><text class="elbl" x="800" y="322">child_process.spawn</text>
+    <path class="edge" d="M1000,210 L1000,250 L770,250 L770,282" style="stroke:#5a6a95"/><text class="elbl" x="790" y="246">reads tmp/*.wav by path</text>
+  </svg>
+  </div>
+</section>
+
+<section id="pipe">
+  <h2><span class="n">3</span> Processing pipeline (analyze job)</h2>
+  <p class="lead">Ye <code>analyzeProcessor.js</code> ka flow hai. Har stage <code>ProcessingJob</code> document mein save hota hai (stage, progress, logs) aur Socket.IO se browser ko push hota hai.</p>
+  <div class="pipe">
+    <div class="step"><b>Upload / import</b><small><code>videos/upload</code> (multer, 2 GB max) ya <code>import-url</code> (direct video URL, SSRF-guarded). File <code>sources/</code> mein jati hai.</small><div class="who"><span class="tag be">backend</span></div></div>
+    <div class="step"><b>Probe</b><small><code>ffprobe</code> se duration, width/height, fps, codecs. Thumbnail bhi ban jata hai.</small><div class="who"><span class="tag ff">ffmpeg</span></div></div>
+    <div class="step"><b>Extract audio</b><small>16 kHz mono WAV in <code>tmp/</code>. 2%</small><div class="who"><span class="tag ff">ffmpeg</span></div></div>
+    <div class="step"><b>Transcribe</b><small>AI service ko path bhejo, poll karo. Output: segments + per-word timestamps + language. 10–70%</small><div class="who"><span class="tag ai">whisper</span></div></div>
+    <div class="step"><b>Silence detect</b><small><code>silencedetect</code> filter se pauses; clip boundaries pauses par snap hote hain. 72%</small><div class="who"><span class="tag ff">ffmpeg</span></div></div>
+    <div class="step"><b>Highlight scoring</b><small>Heuristic: cue words, questions, numbers, exclamations, speech rate, sentence end. Windows banake top N non-overlapping choose. 78%</small><div class="who"><span class="tag be">heuristic.js</span></div></div>
+    <div class="step"><b>Framing</b><small>Layout ke hisaab se har clip ke 8 frames par face detection; regions (cx, cy, w, h) save. 90%</small><div class="who"><span class="tag ai">OpenCV</span></div></div>
+    <div class="step"><b>Preview render</b><small><code>cf-render</code> queue mein job: 480p, layout + burned animated captions. 96–100%</small><div class="who"><span class="tag ff">ffmpeg+libass</span></div></div>
+  </div>
+  <h3>Export job (renderProcessor.js)</h3>
+  <div class="flow">
+    <span class="pill">Clip snapshot (range, captions, style, framing, display)</span><span class="ar">→</span>
+    <span class="pill">resolveDisplay → romanize captions</span><span class="ar">→</span>
+    <span class="pill">buildAss() → tmp/*.ass</span><span class="ar">→</span>
+    <span class="pill">computeLayout() → crop/scale/stack filter_complex</span><span class="ar">→</span>
+    <span class="pill">ffmpeg -ss/-to, subtitles=, libx264 + aac</span><span class="ar">→</span>
+    <span class="pill">exports/&lt;id&gt;.mp4 + Export doc (size, duration)</span>
+  </div>
+  <div class="note">Retry/stall safety: BullMQ <code>lockDuration 120 s</code>, <code>maxStalledCount 1</code>, job heartbeat in Mongo; cancel flag job ko beech mein rok deta hai (transcribe bhi cancel hota hai AI service par).</div>
+</section>
+
+<section id="libs">
+  <h2><span class="n">4</span> Libraries — kaun kis kaam ke liye</h2>
+  <div class="wrap"><table>
+    <tr><th>Layer</th><th>Library</th><th>Kaam</th></tr>
+    <tr><td><span class="tag fe">frontend</span></td><td>react 18, react-dom</td><td>UI components / pages</td></tr>
+    <tr><td></td><td>vite 6</td><td>dev server (HMR) aur production build (<code>dist/</code>)</td></tr>
+    <tr><td></td><td>tailwindcss 3 + daisyui 4</td><td>styling; DaisyUI ke themes (light/dark) Settings se switch</td></tr>
+    <tr><td></td><td>@reduxjs/toolkit + react-redux</td><td>global state: auth, projects list, UI toasts (<code>store/*Slice.js</code>)</td></tr>
+    <tr><td></td><td>react-router-dom 6</td><td>routes: <code>/app</code>, <code>/app/new</code>, <code>/app/projects/:id</code>, <code>/app/clips/:id</code>, <code>/app/exports</code>, <code>/app/settings</code></td></tr>
+    <tr><td></td><td>axios</td><td>REST client with <code>withCredentials</code> (cookie auth)</td></tr>
+    <tr><td></td><td>socket.io-client</td><td>live job/export progress without polling</td></tr>
+    <tr><td></td><td>react-hook-form</td><td>New project / login / settings forms</td></tr>
+    <tr><td></td><td>lucide-react</td><td>icons</td></tr>
+    <tr><td><span class="tag be">backend</span></td><td>express 4</td><td>HTTP API, routers, middleware</td></tr>
+    <tr><td></td><td>mongoose 8</td><td>MongoDB ODM; schemas in <code>models/</code>, validation, <code>toPublic()</code> serializers</td></tr>
+    <tr><td></td><td>bullmq 5 + ioredis</td><td>background job queues (<code>cf-processing</code>, <code>cf-render</code>) with retries and stall detection</td></tr>
+    <tr><td></td><td>socket.io 4</td><td>per-user rooms (<code>user:&lt;id&gt;</code>); job/export updates push</td></tr>
+    <tr><td></td><td>zod</td><td>request body/query validation (<code>lib/validate.js</code>): settings, caption style, framing, regions</td></tr>
+    <tr><td></td><td>jsonwebtoken + bcryptjs + cookie-parser</td><td>login: password hash (bcrypt), JWT in httpOnly cookie <code>cf_token</code> (7 d)</td></tr>
+    <tr><td></td><td>multer</td><td>multipart upload streaming to disk, size limit <code>MAX_UPLOAD_MB</code></td></tr>
+    <tr><td></td><td>helmet, cors, express-rate-limit</td><td>security headers, allowed origin, global + processing rate limits</td></tr>
+    <tr><td></td><td>pino + pino-http</td><td>structured JSON logs</td></tr>
+    <tr><td></td><td>node --test + supertest</td><td>69 unit/API tests (no external mocks needed for lib tests)</td></tr>
+    <tr><td><span class="tag ai">ai-service</span></td><td>fastapi + uvicorn + pydantic</td><td>HTTP API, request models, background jobs</td></tr>
+    <tr><td></td><td>faster-whisper (CTranslate2)</td><td>speech-to-text on CPU, int8 quantised, VAD filter, word timestamps, language detection</td></tr>
+    <tr><td></td><td>opencv-python-headless + numpy</td><td>Haar cascade face detection (frontal + profile), frame sampling, clustering</td></tr>
+    <tr><td></td><td>python-dotenv, pytest, httpx</td><td>config, 15 tests</td></tr>
+    <tr><td><span class="tag ff">system</span></td><td>FFmpeg 4.4 + ffprobe + libass</td><td>probe, audio extract, silencedetect, crop/scale/pad/stack, subtitle burn-in (ASS override tags for animation), h264/aac encode</td></tr>
+    <tr><td><span class="tag db">infra</span></td><td>MongoDB 8, Redis 6</td><td>native local services (docker-compose.yml bhi hai)</td></tr>
+  </table></div>
+</section>
+
+<section id="code">
+  <h2><span class="n">5</span> Code map — kaunsa file kya karta hai</h2>
+  <div class="grid g2">
+    <div class="card"><h4><span class="dot" style="background:var(--be)"></span>backend/src — entry &amp; infra</h4>
+      <div class="kv">
+        <div>server.js</div><div>HTTP server + Socket.IO + embedded worker start</div>
+        <div>worker.js</div><div>standalone worker process (optional)</div>
+        <div>app.js</div><div>Express app: helmet, cors, json, rate limit, <code>/api/v1</code>, error handler</div>
+        <div>config/env.js</div><div>env parsing with defaults (zod)</div>
+        <div>config/db.js, redis.js</div><div>Mongo + Redis connections</div>
+        <div>realtime.js</div><div>Socket.IO auth from cookie, <code>emitToUser()</code></div>
+      </div></div>
+    <div class="card"><h4><span class="dot" style="background:var(--be)"></span>backend/src/routes</h4>
+      <div class="kv">
+        <div>auth.js</div><div>register, login, logout, me, patch me (preferences)</div>
+        <div>videos.js</div><div>upload (multer), import-url, source status</div>
+        <div>projects.js</div><div>CRUD, analyze, regenerate-clips, cancel, progress, transcript get/put, clips list, manual clip, batch export, source/thumbnail streaming</div>
+        <div>clips.js</div><div>get/patch/delete clip, detect-faces, preview stream, captions.srt, export</div>
+        <div>exports.js</div><div>list, status, download, retry, cancel, delete</div>
+        <div>jobs.js</div><div>list jobs, get, cancel</div>
+        <div>meta.js</div><div>health, capabilities (layouts, caption animations, fonts, limits)</div>
+      </div></div>
+    <div class="card"><h4><span class="dot" style="background:var(--be)"></span>backend/src/services</h4>
+      <div class="kv">
+        <div>projectService.js</div><div>create project, start analysis (job + queue), delete with media cleanup</div>
+        <div>sourceService.js</div><div>probe source, thumbnail, validation (duration/size)</div>
+        <div>jobService.js</div><div>ProcessingJob lifecycle: setStage/setProgress/log, serialized saves, STAGE_LABELS, emit to socket</div>
+        <div>exportService.js</div><div>clip snapshot → Export doc → render queue; retry</div>
+        <div>framingService.js</div><div>face detection per clip, default regions fallback, manual regions respect</div>
+      </div></div>
+    <div class="card"><h4><span class="dot" style="background:var(--be)"></span>backend/src/lib (pure logic, unit-tested)</h4>
+      <div class="kv">
+        <div>ffmpeg.js</div><div>probe, extractAudio, silence, <code>buildRenderArgs()</code> (filter_complex for layouts), run with spawn</div>
+        <div>captions.js</div><div>ASS/SRT builder, animations karaoke/comic/pill/pop/reveal, word chunking</div>
+        <div>layout.js</div><div><code>computeLayout()</code> fill/split/three/screenshare/fit → crop bands, stack direction; <code>computeSegmentLayout()</code>, <code>renderPlan()</code> per-shot plan with crop keyframes</div>
+        <div>smartFraming.js</div><div>shots from scene cuts, <code>chooseLayout()</code> per shot, track smoothing → keyframes, <code>planSegments()</code></div>
+        <div>timeline.js</div><div>composition positions (transition overlap), <code>buildCompositionArgs()</code>: one ffmpeg graph with xfade/acrossfade, overlays, amix, fades, captions</div>
+        <div>romanize.js</div><div>Devanagari → Hinglish (syllables, schwa deletion, ~150 common words, ~500 English loanword spellings)</div>
+        <div>display.js</div><div>caption script decision (auto/original/romanized) + clip/transcript display mapping</div>
+        <div>words.js, time.js</div><div>word tokenising, proportional re-timing after edits, range clamping</div>
+        <div>validate.js</div><div>zod schemas (settings, captionStyle, framing + segments, regions, composition/video/overlay/audio/transition items)</div>
+        <div>download.js, ssrf.js, magic.js</div><div>URL import with redirect/IP guards, file magic-byte check</div>
+        <div>storage/localStorage.js</div><div>disk storage keys: sources/ previews/ exports/ assets/ tmp/</div>
+      </div></div>
+    <div class="card"><h4><span class="dot" style="background:var(--be)"></span>backend/src/ai &amp; queues</h4>
+      <div class="kv">
+        <div>ai/transcription/client.js</div><div>HTTP client for AI service: transcribe (submit + poll + cancel), detectFaces, analyzeFraming</div>
+        <div>ai/highlight/heuristic.js</div><div>featurize segments → score → window selection; captions sliced with words</div>
+        <div>ai/llm/provider.js</div><div>optional re-ranking via any OpenAI-compatible endpoint (off by default)</div>
+        <div>queues/index.js, workers.js</div><div>queue definitions, Worker creation, concurrency from env</div>
+        <div>processors/analyzeProcessor.js</div><div>full pipeline (section 3)</div>
+        <div>processors/renderProcessor.js</div><div>clip preview + export renders (per-shot smart framing)</div>
+        <div>processors/compositionProcessor.js</div><div>timeline preview (480p) + timeline export</div>
+        <div>services/framingService.js, compositionService.js</div><div>smart framing orchestration (shots → AI → plan, manual shots kept); timeline CRUD, reference checks, render resolution</div>
+        <div>processors/importProcessor.js</div><div>URL download → source</div>
+      </div></div>
+    <div class="card"><h4><span class="dot" style="background:var(--fe)"></span>frontend/src</h4>
+      <div class="kv">
+        <div>pages/ProjectDetails.jsx</div><div>progress, transcript panel (edit), clip grid, layout + caption script settings, regenerate/re-run</div>
+        <div>pages/ClipEditor.jsx</div><div>hidden video + canvas preview, trim, layout picker, per-person sliders, caption style/animation, export</div>
+        <div>components/LayoutCanvas.jsx</div><div>draws the layout bands from the source video frame in real time</div>
+        <div>components/CaptionOverlay.jsx</div><div>word-by-word animated caption preview in CSS, synced to video time</div>
+        <div>utils/layout.js, captions.js</div><div>mirror of backend maths so preview == export</div>
+        <div>store/*</div><div>authSlice (me/login), projectsSlice (list cache), uiSlice (toasts, theme)</div>
+        <div>realtime/useRealtime.js</div><div>socket events → store updates</div>
+      </div></div>
+    <div class="card"><h4><span class="dot" style="background:var(--ai)"></span>ai-service/app</h4>
+      <div class="kv">
+        <div>main.py</div><div>routes: /health, /warmup, /transcribe (202 + job id), /transcribe/{id}, cancel, /detect-faces</div>
+        <div>transcriber.py</div><div>lazy model load, language modes (auto detect → hi path), options, repeat + loop hallucination filters, progress callbacks</div>
+        <div>faces.py</div><div>sample frames with cv2, detect frontal/profile faces, cluster across frames, rank</div>
+        <div>framing.py</div><div>per-shot analysis: faces every 0.5 s → person tracks, screen-content score (edge density)</div>
+        <div>jobs.py</div><div>thread-based job manager with cancel flag and result cache</div>
+        <div>config.py</div><div>WHISPER_* settings</div>
+      </div></div>
+  </div>
+</section>
+
+<section id="data">
+  <h2><span class="n">6</span> Data kahan store hota hai</h2>
+  <div class="grid g2">
+    <div class="card"><h4><span class="dot" style="background:var(--db)"></span>MongoDB — database <code>clipforge</code></h4>
+      <div class="wrap"><table>
+        <tr><th>Collection</th><th>Kya rakhta hai</th></tr>
+        <tr><td>users</td><td>email, passwordHash (bcrypt), displayName, preferences (languageMode, aspectRatio, clipCount, targetDuration, transcriptDisplay, theme)</td></tr>
+        <tr><td>projects</td><td>title, status, <b>source</b> (storageKey, duration, width/height, fps, codecs), <b>settings</b> (languageMode, layout, aspectRatio, clipCount, targetDuration, captionsEnabled, transcriptDisplay), <b>transcript</b> (language, model, segments[] with start/end/text/words[]), <b>analysis</b> (method, candidateCount, silences), activeJob, lastError</td></tr>
+        <tr><td>clips</td><td>project, index, title, start/end, score, reason, captions[] (text + words), editor (aspectRatio, focusX/Y, captionStyle: fontSize, position, animation, highlightColor, uppercase, maxWordsPerLine; audio volume), framing (layout auto/fixed, regions[], <b>segments[]</b> per shot: start/end/layout/regions/tracks/manual/note, manual, facesFound), preview (status, storageKey), origin, generation</td></tr>
+        <tr><td>compositions</td><td>timeline: title, aspectRatio, resolution, format, captions, <b>video[]</b> (clip/asset/source items with in/out/layout/volume), <b>overlays[]</b> (asset, start, box, opacity), <b>audio[]</b> tracks with items (start, in/out, volume, fades), <b>transitions[]</b> (afterItemId, type, duration), fadeIn/out, version, preview status</td></tr>
+        <tr><td>assets</td><td>uploaded music / sfx / extra video per project: kind, name, storageKey, duration, width/height, hasAudio, size</td></tr>
+        <tr><td>exports</td><td>clip (or composition) snapshot settings, status/progress, storageKey, fileName, sizeBytes, width/height, duration, attempts, error</td></tr>
+        <tr><td>processingjobs</td><td>type (analyze/regenerate/import/render/composition-preview/composition-export), stage, progress, logs[], payload, result, heartbeatAt, cancelRequested</td></tr>
+      </table></div></div>
+    <div class="card"><h4><span class="dot" style="background:var(--db)"></span>Disk — <code>MEDIA_DIR</code> (default <code>./media</code> under backend)</h4>
+      <pre>media/
+  sources/   original upload (uuid.mp4) + thumbnail jpg
+  previews/  480p preview per clip (preview-&lt;clipId&gt;.mp4)
+  exports/   final renders (export-&lt;exportId&gt;.mp4)
+  assets/    uploaded music / sfx / extra videos per project
+  previews/  also timeline previews (composition-&lt;id&gt;.mp4)
+  tmp/       audio wav, preview/export .ass subtitle files
+             (deleted after render)</pre>
+      <p>Files browser ko kabhi direct nahi milti: <code>/projects/:id/source</code>, <code>/clips/:id/preview</code>, <code>/exports/:id/download</code> routes owner check ke baad stream karte hain (Range requests supported).</p>
+      <h4 style="margin-top:14px"><span class="dot" style="background:var(--db)"></span>Redis</h4>
+      <p>Sirf queue state (BullMQ keys <code>bull:cf-processing:*</code>, <code>bull:cf-render:*</code>). Koi business data nahi; Redis flush karne par sirf pending jobs jaate hain.</p>
+      <h4 style="margin-top:14px"><span class="dot" style="background:var(--ai)"></span>AI service</h4>
+      <p><code>ai-service/models/</code> mein whisper weights (HF cache layout). Transcribe jobs memory mein (last 50), restart par gayab; backend result turant Mongo mein copy kar leta hai.</p>
+      <h4 style="margin-top:14px"><span class="dot" style="background:var(--fe)"></span>Browser</h4>
+      <p>httpOnly cookie <code>cf_token</code> (JWT) — localStorage mein kuch sensitive nahi. Theme preference user doc mein.</p>
+    </div>
+  </div>
+</section>
+
+<section id="api">
+  <h2><span class="n">7</span> API surface (<code>/api/v1</code>)</h2>
+  <div class="wrap"><table>
+    <tr><th>Group</th><th>Endpoints</th></tr>
+    <tr><td>auth</td><td><code>POST /auth/register</code> · <code>POST /auth/login</code> · <code>POST /auth/logout</code> · <code>GET /auth/me</code> · <code>PATCH /auth/me</code></td></tr>
+    <tr><td>videos</td><td><code>POST /videos/upload</code> (multipart, creates project) · <code>POST /videos/import-url</code> · <code>GET /videos/:projectId/status</code></td></tr>
+    <tr><td>projects</td><td><code>GET|POST /projects</code> · <code>GET|PATCH|DELETE /projects/:id</code> · <code>POST …/analyze</code> · <code>POST …/regenerate-clips</code> · <code>POST …/cancel</code> · <code>GET …/progress</code> · <code>GET|PUT …/transcript?display=auto|original|romanized</code> · <code>GET …/clips</code> · <code>POST …/clips</code> (manual) · <code>POST …/export</code> (batch) · <code>GET …/exports</code> · <code>GET …/source</code> · <code>GET …/thumbnail</code></td></tr>
+    <tr><td>clips</td><td><code>GET|PATCH|DELETE /clips/:id</code> · <code>POST …/detect-faces</code> · <code>GET …/preview</code> · <code>GET …/captions.srt</code> · <code>POST …/export</code> · <code>GET …/exports</code></td></tr>
+    <tr><td>compositions</td><td><code>GET|POST /compositions</code> · <code>GET|PATCH|DELETE /compositions/:id</code> · <code>POST|GET …/preview</code> · <code>POST …/export</code> · <code>GET …/exports</code></td></tr>
+    <tr><td>assets</td><td><code>GET|POST /assets</code> (multipart file + projectId) · <code>GET /assets/:id/stream</code> · <code>DELETE /assets/:id</code></td></tr>
+    <tr><td>exports</td><td><code>GET /exports</code> · <code>GET /exports/:id/status</code> · <code>GET …/download</code> · <code>POST …/retry</code> · <code>POST …/cancel</code> · <code>DELETE …</code></td></tr>
+    <tr><td>jobs</td><td><code>GET /jobs</code> · <code>GET /jobs/:id</code> · <code>POST /jobs/:id/cancel</code></td></tr>
+    <tr><td>meta</td><td><code>GET /meta/health</code> · <code>GET /meta/capabilities</code></td></tr>
+    <tr><td>socket.io</td><td>events to room <code>user:&lt;id&gt;</code>: <code>job:update</code>, <code>export:update</code>, <code>project:update</code>, <code>project:deleted</code>, <code>clip:update</code>, <code>clips:changed</code>, <code>composition:update</code></td></tr>
+    <tr><td>AI service :8001</td><td><code>GET /health</code> · <code>POST /warmup</code> · <code>POST /transcribe</code> → 202 job · <code>GET /transcribe/:job</code> · <code>POST /transcribe/:job/cancel</code> · <code>POST /detect-faces</code> · <code>POST /analyze-framing</code></td></tr>
+  </table></div>
+</section>
+
+<section id="features">
+  <h2><span class="n">8</span> Features — andar kya hota hai</h2>
+  <details open><summary>Animated captions (karaoke / comic / pill / pop / reveal)</summary>
+    <p>Whisper har word ka start/end deta hai. <code>captions.js</code> words ko lines mein chunk karta hai (<code>maxWordsPerLine</code>, default 4) aur <b>har spoken word ke liye ek ASS Dialogue event</b> banata hai jisme override tags hote hain:</p>
+    <div class="wrap"><table>
+      <tr><th>Style</th><th>ASS tag idea</th></tr>
+      <tr><td>karaoke</td><td><code>\kf&lt;cs&gt;</code> sweep: PrimaryColour = highlight, SecondaryColour = font colour</td></tr>
+      <tr><td>pop</td><td><code>\fscx70\fscy70\t(0,110,\fscx118…)\t(110,230,\fscx100…)</code> current word bounce; unspoken words <code>\alpha&amp;HFF&amp;</code></td></tr>
+      <tr><td>reveal</td><td><code>\alpha&amp;HFF&amp;\t(0,140,\alpha&amp;H00&amp;)</code> fade-in per word</td></tr>
+      <tr><td>comic</td><td>UPPERCASE + highlight colour + thicker border + slight scale on the current word</td></tr>
+      <tr><td>pill</td><td>thick rounded outline (<code>\3c</code> + <code>\xbord/\ybord</code>) because libass in FFmpeg 4.4 ignores per-word box colour</td></tr>
+    </table></div>
+    <p>Render: <code>ffmpeg … -vf "crop…,scale…,subtitles=tmp/x.ass"</code>. Browser preview <code>CaptionOverlay.jsx</code> same chunking use karta hai, CSS keyframes ke saath.</p>
+  </details>
+  <details><summary>Smart framing (auto layout per shot) + layouts fill / split / three / screenshare / fit</summary>
+    <p><b>Problem jo fix hua:</b> multi-camera podcast mein source wide two-shot se close-up par cut karta hai; ek hi region set poore clip par lagane se close-up mein sir kat jaata tha. Ab <code>layout=auto</code> (default): (1) <code>detectShots()</code> ffmpeg <code>select='gt(scene,0.25)'</code> se cuts nikalta hai (0.5 s ke andar ke cuts merge, &lt;0.8 s shots neighbour mein); (2) AI service <code>POST /analyze-framing</code> har 0.5 s ek frame par Haar faces chalata hai, hits ko per-person <b>tracks</b> mein jodta hai aur har frame ka <b>screen score</b> (Canny edge density) nikalta hai; (3) <code>smartFraming.js chooseLayout()</code> har shot ke liye decide karta hai: 3+ log → three, 2 door → split, 2 paas → fill (dono ke around), 1 → fill jo track follow kare, log + screen → screenshare, sirf screen → <b>fit</b> (poora frame, blurred zoomed background par), koi nahi → fill centre; (4) tracks smooth ho kar ≤40 keyframes bante hain → ffmpeg <code>crop</code> ka x/y ek piecewise-linear <code>t</code> expression; (5) render: <code>[0:v]split → trim/setpts → per-shot crop/scale/stack → setsar=1 → concat → subtitles</code>.</p>
+    <p>Clip mein <code>framing.segments[]</code> save hota hai. Editor ke scrubber ke neeche <b>shot strip</b> dikhata hai kis shot ko kya layout mila; kisi ek shot ko haath se badlo to wo <code>manual</code> ho jaata hai aur dobara detect karne par bhi overwrite nahi hota ("Let auto frame this shot again" se wapas auto). Fixed layout choose karo to bhi shots detect hote hain aur jahan possible ho wahi layout lagta hai (close-up par split → fill). AI service down ho to purana one-region-per-clip path fallback hai. Browser <code>computeLayoutAt(source, framing, t)</code> same maths se har frame par wahi crop dikhata hai.</p>
+  </details>
+  <details><summary>Timeline editor (multi-track) + transitions</summary>
+    <p>Ek <b>composition</b> = video track (clip / uploaded asset / source range items, har ek ka in/out, volume, mute, optional layout override; clip items apni captions aur smart framing saath laate hain) + overlay track (picture-in-picture box, opacity) + audio tracks Music / Sound effects (start, trim, volume, fade in/out, mute) + <b>transitions</b> har cut par (fade, dissolve, zoom, slide ×4, wipe, blur; 0.2–3 s, chhote neighbour ke aadhe tak clamp) + global fade in/out. Page: <code>/app/projects/:id/timeline/:compositionId</code> (project page ke "Timelines" section se) — media panel (clips + <code>POST /assets</code> uploads), live scrub canvas, drag reorder/move, edge trim, split at playhead, inspector, undo/redo, Save (ek PATCH), Render preview (480p), Export.</p>
+    <p>Render <code>timeline.js buildCompositionArgs()</code> ek hi ffmpeg command banata hai: har item ek input (<code>-ss/-t</code>) → wahi per-shot framing chain → <code>fps=30,format=yuv420p,setsar=1,settb=AVTB</code> → items <code>xfade=transition=…:offset=…</code> + <code>acrossfade</code> se jude (transition na ho to <code>concat</code>; zoom = dissolve + <code>scale=iw*(1+0.18*…)</code> eval=frame + crop) → overlays <code>overlay=x:y:enable='between(t,a,b)'</code> → audio: items ka audio / <code>anullsrc</code>, music <code>atrim,volume,afade,adelay</code> → <code>amix=normalize=0</code> → <code>fade</code>/<code>afade</code> → <code>subtitles</code> (clip captions timeline position par shift) → libx264/aac. Preview aur export dono isi path se; browser <code>utils/timeline.js</code> same position maths mirror karta hai.</p>
+  </details>
+  <details><summary>Hindi / Hinglish / English</summary>
+    <p>Whisper <code>medium</code> int8, <code>language="hi"</code> for Hindi/Hinglish (auto mode pehle 3 windows par detect karta hai). <b>Prompt nahi, hotwords nahi, multilingual off</b> — measured: in sab ne ya to speed 4–9× giraayi ya Hindi ko English mein translate kar diya. <code>condition_on_previous_text=false</code> + temperatures 0/0.2/0.4 + repeat/loop filters se translation echo aur "अब अब अब…" loops rukte hain. Phir <code>romanize.js</code> Devanagari ko Hinglish mein likhta hai (<i>तो अगर तुम को प्रोब्लम लगरी है → To agar tum ko problem lagri hai</i>), English words jo Devanagari mein aaye (कॉम्पिटीशन) wapas English (competition) ho jaate hain, aur jo already English hai wo untouched. Translation kabhi nahi hota (task hamesha <code>transcribe</code>).</p>
+  </details>
+  <details><summary>Highlight selection (heuristic, no LLM needed)</summary>
+    <p>Har segment ke features: cue words (secret, mistake, important, kyunki…), question?, numbers, exclamation, speech rate, sentence end, length. Score → sliding windows of target duration → pauses par snap → top N non-overlapping. <code>reason</code> field batata hai clip kyun chuna gaya. Optional LLM re-rank (<code>HIGHLIGHT_LLM_PROVIDER=openai-compatible</code>, e.g. local Ollama) sirf ordering badalta hai.</p>
+  </details>
+  <details><summary>Security basics</summary>
+    <p>bcrypt password hash, JWT httpOnly cookie, owner check on every project/clip/export, zod validation, helmet headers, rate limits on auth + processing routes, multer size limit + magic-byte check, SSRF guard on URL import (private IPs / redirects blocked), FFmpeg spawned with argument arrays (no shell), media served only through authenticated routes.</p>
+  </details>
+</section>
+
+<section id="run">
+  <h2><span class="n">9</span> Run &amp; test</h2>
+  <div class="grid g2">
+    <div class="card"><h4>Start (Linux/macOS)</h4>
+<pre>./scripts/dev.sh        # mongo + redis required locally
+# or separately:
+cd ai-service && .venv/bin/uvicorn app.main:app --port 8001
+cd backend   && npm run dev          # :4000, embedded worker
+cd frontend  && npm run dev          # :5173</pre>
+      <p>Pehli baar <code>POST http://127.0.0.1:8001/warmup</code> model load karta hai (medium ≈ 1.5 GB, ~3 GB RAM).</p></div>
+    <div class="card"><h4>Tests &amp; checks</h4>
+<pre>cd backend    && npm test && npm run lint   # 69 tests
+cd frontend   && npm run lint && npm run build
+cd ai-service && .venv/bin/python -m pytest -q   # 15 tests</pre>
+      <p>Speed reference (12-core laptop, CPU only): medium transcribe ≈ 1.0–1.6× real time; 3-min video full analysis ≈ 5.5 min; preview render 1–2 s per clip; 1080p export ≈ 30–45 s per 30 s clip.</p></div>
+  </div>
+  <h3>Important env (root <code>.env.example</code>)</h3>
+  <div class="wrap"><table>
+    <tr><th>Var</th><th>Default</th><th>Note</th></tr>
+    <tr><td>MONGODB_URI / REDIS_URL</td><td>127.0.0.1</td><td>local services</td></tr>
+    <tr><td>MEDIA_DIR</td><td>./media</td><td>sources, previews, exports, tmp</td></tr>
+    <tr><td>MAX_UPLOAD_MB / MAX_SOURCE_DURATION_SEC</td><td>2048 / 7200</td><td>limits</td></tr>
+    <tr><td>PROCESSING_CONCURRENCY / RENDER_CONCURRENCY</td><td>1 / 1</td><td>keep 1 on 8 GB machines</td></tr>
+    <tr><td>WHISPER_MODEL / WHISPER_CPU_THREADS</td><td>medium / 8</td><td>small = faster but drops English words in Hindi</td></tr>
+    <tr><td>WHISPER_CONDITION_ON_PREVIOUS_TEXT / WHISPER_TEMPERATURES</td><td>false / 0,0.2,0.4</td><td>anti-hallucination settings</td></tr>
+    <tr><td>CAPTION_FONT</td><td>DejaVu Sans</td><td>Devanagari needs a Devanagari-capable font if captions are not romanized</td></tr>
+  </table></div>
+</section>
+
+</main>
+<footer>ClipForge AI · architecture notes generated 15 Dec 2026 from the codebase at <code>~/Desktop/Workspace/clipforge-ai</code> · see README.md for full details</footer>
+</body>
+</html>

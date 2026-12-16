@@ -1,0 +1,69 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+[data-theme='clipforgeLight'] {
+  color-scheme: light;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  @apply bg-base-100 text-base-content antialiased;
+}
+
+.page {
+  @apply mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8;
+}
+
+.card-surface {
+  @apply rounded-box border border-base-300 bg-base-200/70 shadow-sm;
+}
+
+.gradient-text {
+  @apply bg-gradient-to-r from-primary via-secondary to-accent bg-clip-text text-transparent;
+}
+
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  @apply rounded bg-base-300;
+}
+
+/* Caption overlay used by the editor preview */
+.caption-overlay {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.caption-overlay > span {
+  display: inline-block;
+  text-align: center;
+  line-height: 1.25;
+  white-space: pre-wrap;
+}
+
+/* Animated caption preview */
+.cap-word { white-space: nowrap; }
+@keyframes capPop {
+  0% { transform: scale(0.7); }
+  48% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+.cap-pop { animation: capPop 230ms ease-out both; }
+@keyframes capReveal { from { opacity: 0; } to { opacity: 1; } }
+.cap-reveal { animation: capReveal 140ms linear both; }
+
+/* Layout picker thumbnails */
+.layout-thumb { @apply relative grid overflow-hidden rounded border border-base-300 bg-base-300/60; width: 36px; height: 64px; gap: 2px; padding: 2px; }
+.layout-thumb > i { @apply block rounded-sm bg-primary/60; }
