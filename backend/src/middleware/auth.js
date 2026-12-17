@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { config } from '../config/env.js';
 import { User } from '../models/index.js';
-import { unauthorized, asyncHandler } from '../lib/errors.js';
+import { unauthorized, forbidden, asyncHandler } from '../lib/errors.js';
 
 export function signToken(user) {
   return jwt.sign({ sub: user._id.toString() }, config.JWT_SECRET, { expiresIn: config.JWT_EXPIRES_IN });
@@ -52,3 +52,20 @@ export const requireAuth = asyncHandler(async (req, _res, next) => {
   req.user = user;
   next();
 });
+
+const adminEmails = () => new Set(config.ADMIN_EMAILS.split(',').map((e) => e.trim().toLowerCase()).filter(Boolean));
+
+/** An admin is a user with role 'admin', or one whose email is listed in ADMIN_EMAILS. */
+export const isAdmin = (user) => Boolean(user) && (user.role === 'admin' || adminEmails().has(String(user.email || '').toLowerCase()));
+
+/** Use after requireAuth. */
+export function requireAdmin(req, _res, next) {
+  if (!isAdmin(req.user)) return next(forbidden('Admins only'));
+  return next();
+}
+
+/** The signed-in user's id from the cookie, without a database read (null when not signed in). */
+export function userIdFromRequest(req) {
+  const token = req.cookies?.[config.COOKIE_NAME];
+  return (token && verifyToken(token)?.sub) || null;
+}

@@ -1,0 +1,18 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  /* chart colours (dark surface): one series hue, reserved status colours, text inks */
+  --series-1: #338ced;
+  --status-good: #0aac23;
+  --status-critical: #dc3c3d;
+  --status-neutral: #6b7280;
+  --chart-grid: #2a3040;
+}
+html, body, #root { height: 100%; }
+body { @apply bg-base-100 text-base-content antialiased; }
+.card-surface { @apply rounded-box border border-base-300 bg-base-200/70 p-4 shadow-sm; }
+.card-title-sm { @apply mb-3 text-sm font-semibold; }
+.muted { @apply text-base-content/60; }

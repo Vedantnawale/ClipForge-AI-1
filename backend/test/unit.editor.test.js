@@ -7,6 +7,7 @@ import { videoItemSchema, compositionSchema, captionStyleSchema } from '../src/l
 import { assetExtension, isImageExtension } from '../src/lib/magic.js';
 import { hasEmoji, titleMetrics, titleHtml } from '../src/lib/titleImage.js';
 import { soundKey, suggest, checkWords, isSuspect } from '../src/lib/spelling.js';
+import { visitSource, parseUserAgent, visitorPlace, cleanPath, cleanId, spread } from '../src/lib/analytics.js';
 
 const band = { width: 720, height: 1280, stack: null, layout: 'fill', bands: [{ crop: { x: 0, y: 0, w: 720, h: 1280 }, out: { x: 0, y: 0, w: 720, h: 1280 }, mode: 'crop', needsCrop: false }] };
 const item = (id, len, extra = {}) => ({ id, inputIndex: 0, in: 0, out: len, hasAudio: true, layout: band, ...extra });
@@ -206,5 +207,42 @@ describe('spelling suggestions for romanized captions', () => {
     const out = checkWords(['Adikted', 'adikted', 'phone', 'kahaniya', 'sab']);
     assert.deepEqual(Object.keys(out), ['adikted']);
     assert.equal(out.adikted[0], 'addicted');
+  });
+});
+
+describe('analytics helpers', () => {
+  test('visitSource: a tagged link wins, known sites get their name, the own site and nothing are direct', () => {
+    assert.deepEqual(visitSource({ referrer: 'https://www.instagram.com/p/abc/?x=1', ownHost: 'clipforge.example' }), { source: 'Instagram', referrer: 'instagram.com/p/abc/' });
+    assert.equal(visitSource({ referrer: 'https://www.google.co.in/', ownHost: 'clipforge.example' }).source, 'Google');
+    assert.equal(visitSource({ referrer: 'https://blog.someone.dev/post', ownHost: 'clipforge.example' }).source, 'blog.someone.dev');
+    assert.equal(visitSource({ referrer: 'https://www.youtube.com/watch?v=1', utmSource: 'Newsletter' }).source, 'newsletter');
+    assert.deepEqual(visitSource({ referrer: 'https://clipforge.example/login', ownHost: 'www.clipforge.example:443' }), { source: 'direct', referrer: '' });
+    assert.deepEqual(visitSource({ referrer: '', ownHost: 'clipforge.example' }), { source: 'direct', referrer: '' });
+    assert.equal(visitSource({ referrer: 'not a url' }).source, 'direct');
+  });
+  test('parseUserAgent: device, browser and system; bots are marked', () => {
+    assert.deepEqual(parseUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1'), { device: 'mobile', browser: 'Safari', os: 'iOS' });
+    assert.deepEqual(parseUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36 Edg/131.0'), { device: 'desktop', browser: 'Edge', os: 'Windows' });
+    assert.deepEqual(parseUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36'), { device: 'mobile', browser: 'Chrome', os: 'Android' });
+    assert.equal(parseUserAgent('Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Safari/604.1').device, 'tablet');
+    assert.equal(parseUserAgent('Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)').device, 'bot');
+    assert.equal(parseUserAgent('').device, 'unknown');
+  });
+  test('visitorPlace reads the proxy headers and ignores unknown countries', async () => {
+    assert.deepEqual(await visitorPlace({ headers: { 'cf-ipcountry': 'in', 'cf-ipcity': 'New%20Delhi' } }), { country: 'IN', city: 'New Delhi' });
+    assert.deepEqual(await visitorPlace({ headers: { 'cf-ipcountry': 'XX', 'cf-ipcity': 'Nowhere' } }), { country: '', city: '' });
+    assert.deepEqual(await visitorPlace({ headers: {} }), { country: '', city: '' });
+  });
+  test('cleanPath groups ids and drops the query; cleanId accepts only plain ids', () => {
+    assert.equal(cleanPath('/app/clips/6b23cabb28b2ca49978b574d?tab=1#x'), '/app/clips/:id');
+    assert.equal(cleanPath('app//projects/6b23c4a828b2ca49978b531b/edit'), '/app/projects/:id/edit');
+    assert.equal(cleanPath(''), '/');
+    assert.equal(cleanId('abcdef0123456789abcdef01'), 'abcdef0123456789abcdef01');
+    assert.equal(cleanId('short'), '');
+    assert.equal(cleanId('has spaces in it 123'), '');
+  });
+  test('spread gives the middle, the 95% mark and the largest', () => {
+    assert.deepEqual(spread([5, 1, 3, 2, 4]), { count: 5, median: 3, p95: 5, max: 5 });
+    assert.deepEqual(spread([]), { count: 0, median: 0, p95: 0, max: 0 });
   });
 });

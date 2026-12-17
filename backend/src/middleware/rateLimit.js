@@ -15,6 +15,7 @@ const make = (windowMs, limit, message, extra = {}) =>
 const isMediaStream = (req) => req.method === 'GET' && /\/(source|preview|download|stream)$/.test(req.path);
 
 export const globalLimiter = make(60 * 1000, 600, 'Too many requests, slow down', { skip: isMediaStream });
+export const trackLimiter = make(60 * 1000, 120, 'Too many tracking requests');
 export const authLimiter = make(15 * 60 * 1000, 30, 'Too many authentication attempts. Try again in 15 minutes.');
 export const importLimiter = make(15 * 60 * 1000, 40, 'Too many upload/import requests. Try again later.');
 export const processingLimiter = make(15 * 60 * 1000, 60, 'Too many processing requests. Try again later.');

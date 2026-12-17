@@ -50,6 +50,12 @@ const schema = z.object({
   LLM_MODEL: z.string().default('llama3.2'),
 
   CAPTION_FONT: z.string().default('DejaVu Sans'),
+
+  // admin panel and analytics
+  ADMIN_EMAILS: z.string().default(''), // comma-separated emails that are admins without a database change
+  ANALYTICS_ENABLED: bool.default('true'),
+  ANALYTICS_RETENTION_DAYS: z.coerce.number().int().min(1).default(400),
+  GEOIP_DB: z.string().default(''), // path of a MaxMind GeoLite2-City.mmdb (optional)
 });
 
 const parsed = schema.safeParse(process.env);

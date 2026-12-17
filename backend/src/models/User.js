@@ -20,6 +20,7 @@ const userSchema = new mongoose.Schema(
     passwordHash: { type: String, required: true, select: false },
     displayName: { type: String, required: true, trim: true, minlength: 1, maxlength: 80 },
     preferences: { type: preferencesSchema, default: () => ({}) },
+    role: { type: String, enum: ['user', 'admin'], default: 'user' }, // 'admin' opens the admin panel (see also ADMIN_EMAILS)
   },
   { timestamps: true },
 );
@@ -38,6 +39,7 @@ userSchema.methods.toPublic = function toPublic() {
     email: this.email,
     displayName: this.displayName,
     preferences: this.preferences,
+    role: this.role || 'user',
     createdAt: this.createdAt,
   };
 };

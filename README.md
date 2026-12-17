@@ -493,3 +493,26 @@ Smart framing + timeline update, same day (model `medium`, 8 threads):
 Not verified live: a one-person *moving* clip (no suitable sample on the machine; track smoothing and crop keyframes are unit-tested) and a 10-minute composition (longest rendered: 4 min 44 s).
 
 Not verified live (no Hindi speech sample was available on the build machine): Hindi/Hinglish transcription quality from faster-whisper. The language-mode wiring (`hi`, `hinglish` prompt, no translation) is unit-tested in the AI service and the Devanagari caption/romanization path is verified as above. URL import was verified only for its rejection paths (private IPs, platform hosts); no public direct video URL was fetched during the build.
+
+## Admin panel and analytics
+
+`admin/` is a separate web app for the owner: totals, visitors (where they came from, country and city, device, pages, funnel, feature use), users, jobs, storage and system state. It reads from the same backend under `/api/v1/admin/*`, which only admins can call.
+
+```bash
+cd backend && npm run make-admin -- you@example.com   # once: make your account an admin
+cd admin && npm install && npm run dev                 # http://localhost:5180
+```
+
+The main app records page views, time on page and a few editor actions through `POST /api/v1/track`. A random id kept in the browser stands for the visitor; no IP address and no raw user-agent is stored, bots are dropped, and browsers that ask not to be tracked send nothing. Build the main app with `VITE_ANALYTICS=off` to turn tracking off.
+
+What to set when it goes on the internet (all in the backend `.env`, see `.env.example`):
+
+| Setting | For |
+|---|---|
+| `ADMIN_EMAILS` | who may open the admin panel (or use `npm run make-admin`) |
+| `ANALYTICS_ENABLED`, `ANALYTICS_RETENTION_DAYS` | tracking on / off and how long events are kept |
+| `GEOIP_DB` | visitor location without a proxy that adds it; behind Cloudflare the country comes from its `CF-IPCountry` header with no key (city needs Cloudflare's "Add visitor location headers" setting) |
+| `CORS_ORIGIN` | the main app's and the admin panel's addresses, comma-separated, when they are not served from the API's own domain |
+
+Serve the built admin panel (`admin/dist`) on its own address and forward its `/api` to the backend, the same way as the main app; then the login cookie works without further settings. Tagged links such as `https://your.site/?utm_source=instagram&utm_campaign=launch` show up under Visitors → Tagged links.
+

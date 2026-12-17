@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { SpellCheck as SpellIcon, Check, X, BookMarked, Loader2 } from 'lucide-react';
 import { metaApi } from '../../api/client.js';
+import { trackFeature } from '../../utils/track.js';
 import { captionWords, pendingFixes, loadWordFixes, saveWordFixes, rememberFix, forgetFix, ignoreWord } from '../../utils/wordFixes.js';
 
 /**
@@ -44,6 +45,7 @@ export default function SpellCheck({ captions, onFix }) {
     if (!value || value.toLowerCase() === from) return;
     keep(rememberFix(store, from, value));
     onFix([{ from, to: value }]);
+    trackFeature('spell-check');
   };
   const addMine = () => {
     const from = mine.from.trim().toLowerCase(), to = mine.to.trim();

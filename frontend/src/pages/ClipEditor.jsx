@@ -25,6 +25,7 @@ import { AnimationPicker, AspectPicker, ExportPresets, IconLabel, PositionPicker
 import { loadCustomPresets, saveCustomPresets, pickStyle } from '../utils/captionPresets.js';
 import { countMatches, replaceInCaptions } from '../utils/findReplace.js';
 import SpellCheck from '../components/editor/SpellCheck.jsx';
+import { trackFeature } from '../utils/track.js';
 import { applyFixes } from '../utils/wordFixes.js';
 
 /**
@@ -361,6 +362,7 @@ export default function ClipEditor() {
     try {
       if (dirty || extrasDirty) await save();
       const exp = await clipsApi.exportClip(clipId, {});
+      trackFeature('export-clip');
       setExports((l) => [exp, ...l]);
       dispatch(toast.success('Export queued'));
       setTab('export');
@@ -415,6 +417,7 @@ export default function ClipEditor() {
   };
   const applyExportToAll = () => toOtherClips(`Use ${form.editor.aspectRatio}, ${form.editor.resolution}, ${form.editor.format} on every other clip of this project?`, () => ({ editor: { aspectRatio: form.editor.aspectRatio, resolution: form.editor.resolution, format: form.editor.format } }), (n) => (n ? `Export settings applied to ${plural(n, 'other clip')}` : 'This project has no other clips'));
   const replaceHere = () => {
+    trackFeature('find-replace');
     const r = replaceInCaptions(form.captions, fr.find, fr.replace);
     if (!r.count) return 0;
     update({ captions: r.captions }, '');
@@ -438,6 +441,7 @@ export default function ClipEditor() {
    * clearly quieter than the rest of the clip.
    */
   const findPauses = async (minPause) => {
+    trackFeature('find-pauses');
     const it = clipItem();
     if (!it) return;
     setFinding(true);
@@ -466,6 +470,7 @@ export default function ClipEditor() {
   };
   const deleteTemplate = (id) => { const next = templates.filter((t) => t.id !== id); setTemplates(next); saveTemplates(next); };
   const applyTpl = (tpl) => {
+    trackFeature('clip-template');
     const it = clipItem();
     if (!it) return;
     const r = applyTemplate(tpl, { projectId: project.id, clipDur: form.end - form.start, comp: extras, item: it });
@@ -481,6 +486,7 @@ export default function ClipEditor() {
     dispatch(toast.success(`Template "${tpl.name}" applied${r.skipped ? `. ${plural(r.skipped, 'file-based item')} left out: overlays and sounds only carry over inside the project they were made in` : ''}. Press Save to keep it.`));
   };
   const duplicate = async () => {
+    trackFeature('clip-duplicate');
     try {
       if (dirty || extrasDirty) await save();
       const copy = await clipsApi.duplicate(clipId);
@@ -490,6 +496,7 @@ export default function ClipEditor() {
   };
   /** Downloads the frame under the playhead, framed like the export, as a cover image (the saved layout is used, so unsaved changes are saved first). */
   const downloadCover = async () => {
+    trackFeature('cover-download');
     try {
       if (dirty || extrasDirty) await save();
       const a = document.createElement('a');

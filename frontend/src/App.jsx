@@ -16,6 +16,7 @@ import Exports from './pages/Exports.jsx';
 import Settings from './pages/Settings.jsx';
 import NotFound from './pages/NotFound.jsx';
 import Toasts from './components/Toasts.jsx';
+import { trackPage } from './utils/track.js';
 
 function RequireAuth({ children }) {
   const { user, initialized } = useSelector((s) => s.auth);
@@ -36,6 +37,8 @@ export default function App() {
   const dispatch = useDispatch();
   useTheme();
   useEffect(() => { dispatch(fetchMe()); }, [dispatch]);
+  const { pathname } = useLocation();
+  useEffect(() => { trackPage(pathname); }, [pathname]);
 
   return (
     <>

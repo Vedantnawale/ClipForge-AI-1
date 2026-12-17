@@ -20,11 +20,12 @@ export function createApp() {
   app.use(cookieParser());
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: false, limit: '100kb' }));
+  app.use('/api/v1/track', express.text({ type: 'text/plain', limit: '20kb' })); // navigator.sendBeacon sends JSON as text
   if (!config.isTest) {
     app.use(pinoHttp({
       logger,
       genReqId: () => crypto.randomUUID(),
-      autoLogging: { ignore: (req) => req.url.startsWith('/api/v1/meta/health') },
+      autoLogging: { ignore: (req) => req.url.startsWith('/api/v1/meta/health') || req.url.startsWith('/api/v1/track') },
       customLogLevel: (_req, res, err) => (err || res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info'),
     }));
   }
