@@ -180,7 +180,7 @@ export const progressBarSchema = z.object({
   enabled: z.boolean().default(false),
   color: hexColour.default('#FFD400'),
   position: z.enum(['top', 'bottom']).default('bottom'),
-  height: z.number().min(0.004).max(0.05).default(0.012),
+  height: z.number().min(0.004).max(0.05).default(0.004),
 });
 
 export const audioFxSchema = z.object({

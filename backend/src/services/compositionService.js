@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Asset, Clip, Composition, Export } from '../models/index.js';
+import { Asset, Clip, Composition, Export, Project } from '../models/index.js';
 import { storage, keys } from '../lib/storage/index.js';
 import { computeFrame } from '../lib/ffmpeg.js';
 import { computeLayout, renderPlan, LAYOUTS } from '../lib/layout.js';
@@ -150,8 +150,13 @@ export async function syncClipComposition(clip, { previous } = {}) {
  * timeline instead of the bare clip. Null otherwise.
  */
 export async function extendedClipComposition(clip) {
-  const comp = await Composition.findOne({ clip: clip._id });
-  if (!comp) return null;
+  let comp = await Composition.findOne({ clip: clip._id });
+  if (!comp) {
+    // a clip never opened in the editor still gets the defaults of a clip timeline (the progress bar)
+    const project = await Project.findById(clip.project);
+    if (!project) return null;
+    comp = await createComposition(project, { clip });
+  }
   await migrateLegacyTracks(comp);
   return isExtended(comp) ? comp : null;
 }

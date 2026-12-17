@@ -6,6 +6,7 @@ import { peaksFromPcm, buildRenderArgs, buildProxyArgs } from '../src/lib/ffmpeg
 import { videoItemSchema, compositionSchema, captionStyleSchema } from '../src/lib/validate.js';
 import { assetExtension, isImageExtension } from '../src/lib/magic.js';
 import { hasEmoji, titleMetrics, titleHtml } from '../src/lib/titleImage.js';
+import { soundKey, suggest, checkWords, isSuspect } from '../src/lib/spelling.js';
 
 const band = { width: 720, height: 1280, stack: null, layout: 'fill', bands: [{ crop: { x: 0, y: 0, w: 720, h: 1280 }, out: { x: 0, y: 0, w: 720, h: 1280 }, mode: 'crop', needsCrop: false }] };
 const item = (id, len, extra = {}) => ({ id, inputIndex: 0, in: 0, out: len, hasAudio: true, layout: band, ...extra });
@@ -177,5 +178,33 @@ describe('schemas and small helpers', () => {
     assert.equal(assetExtension('logo.PNG'), '.png');
     assert.equal(isImageExtension('.webp'), true);
     assert.equal(isImageExtension('.mp4'), false);
+  });
+});
+
+describe('spelling suggestions for romanized captions', () => {
+  test('words spelt by sound get the English word they sound like', () => {
+    assert.equal(suggest('distraikted')[0], 'distracted');
+    assert.equal(suggest('adikted')[0], 'addicted');
+    assert.ok(suggest('streit').includes('street'));
+    assert.equal(suggest('motiveshan')[0], 'motivation');
+    assert.ok(suggest('paishins').includes('patience'));
+  });
+  test('the sound key folds spelling variants of the same sounds', () => {
+    assert.equal(soundKey('street'), soundKey('streat'));
+    assert.equal(soundKey('addicted'), soundKey('adikted'));
+    assert.notEqual(soundKey('camera'), soundKey('kamre'));
+  });
+  test('English words, short words and common Hindi words are left alone', () => {
+    assert.ok(!isSuspect('problem'));
+    assert.ok(!isSuspect('stories'));
+    assert.ok(!isSuspect('aapke'));
+    assert.ok(!isSuspect('nahi'));
+    assert.ok(!isSuspect('देखो'));
+    assert.ok(isSuspect('distraikted'));
+  });
+  test('checkWords returns only the suspect words that have a suggestion, once each', () => {
+    const out = checkWords(['Adikted', 'adikted', 'phone', 'kahaniya', 'sab']);
+    assert.deepEqual(Object.keys(out), ['adikted']);
+    assert.equal(out.adikted[0], 'addicted');
   });
 });

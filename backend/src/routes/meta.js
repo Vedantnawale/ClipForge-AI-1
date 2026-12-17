@@ -11,6 +11,9 @@ import { CAPTION_ANIMATIONS, ANIMATION_INFO, DEFAULT_CAPTION_STYLE } from '../li
 import { LAYOUTS, LAYOUT_INFO, AUTO_LAYOUT_INFO } from '../lib/layout.js';
 import { TRANSITION_TYPES, TRANSITION_INFO, MIN_TRANSITION, MAX_TRANSITION } from '../lib/timeline.js';
 
+import { z } from 'zod';
+import { checkWords } from '../lib/spelling.js';
+
 const router = Router();
 
 /** Fonts the caption / title renderer can use: the ones from this list that are installed on the server (the configured default first). */
@@ -64,6 +67,13 @@ router.get('/capabilities', asyncHandler(async (_req, res) => {
     aiService: ai,
     urlImport: { supported: true, note: 'Direct links to video files only; platform pages are not supported.' },
   });
+}));
+
+/** English words that sound like the caption words given (spelling help for romanized captions). */
+const spellingBody = z.object({ words: z.array(z.string().max(60)).max(2000) });
+router.post('/spelling', asyncHandler(async (req, res) => {
+  const { words } = spellingBody.parse(req.body);
+  res.json({ suggestions: checkWords(words) });
 }));
 
 export default router;

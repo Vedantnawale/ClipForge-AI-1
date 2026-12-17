@@ -30,6 +30,14 @@ export function createApp() {
   }
   app.use(globalLimiter);
 
+  // API data is never cached by the browser: a cached copy answered with "304 Not Modified" can be stale or
+  // unreadable, and the page then fails although the server replied. Media streams keep their own caching.
+  app.use('/api/v1', (_req, res, next) => {
+    const json = res.json.bind(res);
+    res.json = (body) => { res.set('Cache-Control', 'no-store'); return json(body); };
+    next();
+  });
+
   app.use('/api/v1', api);
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
 

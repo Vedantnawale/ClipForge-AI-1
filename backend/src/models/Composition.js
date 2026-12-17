@@ -217,7 +217,8 @@ const compositionSchema = new mongoose.Schema(
     fadeIn: { type: Number, default: 0 },
     fadeOut: { type: Number, default: 0 },
     /** A bar that fills across the frame as the video plays. */
-    progressBar: { enabled: { type: Boolean, default: false }, color: { type: String, default: '#FFD400' }, position: { type: String, enum: ['top', 'bottom'], default: 'bottom' }, height: { type: Number, default: 0.012 } },
+    // on by default for a clip's own timeline (thin yellow bar at the bottom); off for a multi-clip timeline
+    progressBar: { enabled: { type: Boolean, default() { return Boolean(this.clip); } }, color: { type: String, default: '#FFD400' }, position: { type: String, enum: ['top', 'bottom'], default: 'bottom' }, height: { type: Number, default: 0.004 } },
     /** Audio clean-up on export: music ducks under the voice, even loudness, hiss reduction. */
     audioFx: { ducking: { type: Boolean, default: false }, duckAmount: { type: Number, default: 0.6 }, normalize: { type: Boolean, default: false }, denoise: { type: Boolean, default: false } },
     /** Incremented on every change; previews and exports record the version they rendered. */
@@ -253,7 +254,7 @@ compositionSchema.methods.toPublic = function toPublic() {
     transitions: o.transitions,
     fadeIn: this.fadeIn,
     fadeOut: this.fadeOut,
-    progressBar: o.progressBar || { enabled: false, color: '#FFD400', position: 'bottom', height: 0.012 },
+    progressBar: o.progressBar || { enabled: Boolean(o.clip), color: '#FFD400', position: 'bottom', height: 0.004 },
     audioFx: o.audioFx || { ducking: false, duckAmount: 0.6, normalize: false, denoise: false },
     version: this.version,
     preview: { status: preview.status === 'ready' && preview.version !== this.version ? 'stale' : preview.status || 'none', error: preview.error || null, renderedAt: preview.renderedAt || null, version: preview.version || null, ready: preview.status === 'ready' },

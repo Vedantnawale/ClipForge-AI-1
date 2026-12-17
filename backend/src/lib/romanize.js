@@ -292,6 +292,9 @@ function phoneticKey(word) {
   return s;
 }
 
+/** Romanized Hindi words the transliteration knows well (used by the spelling check to leave them alone). */
+export const HINGLISH_WORDS = new Set([...Object.values(COMMON_WORDS), ...NEVER_MAP]);
+
 const KEY_INDEX = new Map();
 for (const w of LOANWORDS) { const k = phoneticKey(w); if (!KEY_INDEX.has(k)) KEY_INDEX.set(k, w); }
 for (const [alias, w] of Object.entries(LOANWORD_ALIASES)) { KEY_INDEX.set(phoneticKey(alias), w); }

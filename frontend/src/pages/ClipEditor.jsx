@@ -24,6 +24,8 @@ import PreviewDrag from '../components/editor/PreviewDrag.jsx';
 import { AnimationPicker, AspectPicker, ExportPresets, IconLabel, PositionPicker, PresetPicker, StyleToggles } from '../components/editor/Pickers.jsx';
 import { loadCustomPresets, saveCustomPresets, pickStyle } from '../utils/captionPresets.js';
 import { countMatches, replaceInCaptions } from '../utils/findReplace.js';
+import SpellCheck from '../components/editor/SpellCheck.jsx';
+import { applyFixes } from '../utils/wordFixes.js';
 
 /**
  * Functional clip editor. A hidden <video> plays the ORIGINAL source between
@@ -599,7 +601,7 @@ export default function ClipEditor() {
               </div>
               {/* overlays sit under the captions, as in the export (captions are burned last) */}
               {liveOverlays.map((o) => <OverlayVideo key={o.id} overlay={o} rel={relNow} clipDur={duration} playing={playing} selected={extrasSub?.id === o.id} image={assetKind(o.asset) === 'image'} />)}
-              {bar?.enabled && <div className="pointer-events-none absolute left-0 z-10" data-testid="preview-progress" style={{ [bar.position === 'top' ? 'top' : 'bottom']: 0, height: `${(bar.height ?? 0.012) * 100}%`, width: `${Math.min(100, (outNow / Math.max(0.1, finalDur)) * 100)}%`, background: bar.color || '#FFD400' }} />}
+              {bar?.enabled && <div className="pointer-events-none absolute left-0 z-10" data-testid="preview-progress" style={{ [bar.position === 'top' ? 'top' : 'bottom']: 0, height: `${(bar.height ?? 0.004) * 100}%`, width: `${Math.min(100, (outNow / Math.max(0.1, finalDur)) * 100)}%`, background: bar.color || '#FFD400' }} />}
               {form.editor.captionsEnabled && !liveOverlays.some((o) => o.hideCaptions) && <CaptionOverlay captions={relCaptions} current={Math.max(0, current - form.start)} style={styleBase} layout={layout} scale={previewScale} />}
               <PreviewDrag layout={layout} source={source} scale={previewScale} targets={dragTargets} focus={{ x: form.editor.focusX, y: form.editor.focusY }} onRegion={dragRegion} onFocus={(pos) => updateEditor(pos)} overlay={selOverlay} onOverlayBox={(box) => changeExtras(updateAttachment(extras, extrasItem.id, 'overlay', selOverlay.id, { box }), 'Move overlay box')} />
               {extrasItem && <TitleLayer texts={extrasItem.texts} rel={relNow} clipDur={duration} frameHeight={layout.height * previewScale} defaultFont={caps?.defaultFont} selectedId={extrasSub?.kind === 'text' ? extrasSub.id : null} onSelect={(t) => setExtrasSub({ kind: 'text', id: t.id })} onMove={(t, pos) => changeExtras(updateAttachment(extras, extrasItem.id, 'text', t.id, pos), 'Move title')} />}
@@ -655,6 +657,7 @@ export default function ClipEditor() {
               <button type="button" className="btn btn-outline btn-xs" disabled={!frCount} onClick={replaceHere} title="Replace every match in this clip (whole words, any letter case)"><Replace size={12} /> Replace here{fr.find.trim() ? ` (${frCount})` : ''}</button>
               <button type="button" className="btn btn-outline btn-xs" disabled={!fr.find.trim() || batch} onClick={replaceEverywhere} title="Fix the same word in the captions of every clip of this project"><CopyCheck size={12} /> Replace in all clips</button>
             </div>
+            <SpellCheck captions={form.captions} onFix={(pairs) => { const r = applyFixes(form.captions, pairs); if (r.count) update({ captions: r.captions }, ''); }} />
             <ul className="scrollbar-thin max-h-72 space-y-1 overflow-auto">
               {form.captions.map((c, i) => (
                 <li key={i} className={`flex items-center gap-1 rounded p-1 ${activeCaption === c ? 'bg-primary/10' : ''}`}>
@@ -881,12 +884,12 @@ export default function ClipEditor() {
           {extras && (
             <div className="card-surface p-4" data-testid="progress-bar">
               <h2 className="mb-1 flex items-center gap-1.5 font-semibold"><Gauge size={15} /> Progress bar</h2>
-              <label className="label cursor-pointer justify-start gap-2 py-1"><input type="checkbox" className="toggle toggle-primary toggle-sm" checked={Boolean(bar?.enabled)} onChange={(e) => setComp({ progressBar: { color: '#FFD400', position: 'bottom', height: 0.012, ...bar, enabled: e.target.checked } }, 'bar')} /><span className="label-text">Show a bar that fills as the video plays</span></label>
+              <label className="label cursor-pointer justify-start gap-2 py-1"><input type="checkbox" className="toggle toggle-primary toggle-sm" checked={Boolean(bar?.enabled)} onChange={(e) => setComp({ progressBar: { color: '#FFD400', position: 'bottom', height: 0.004, ...bar, enabled: e.target.checked } }, 'bar')} /><span className="label-text">Show a bar that fills as the video plays</span></label>
               {bar?.enabled && (
                 <div className="mt-1 flex flex-wrap items-end gap-3">
                   <label className="flex flex-col text-[11px]">Colour<input type="color" className="h-7 w-10 cursor-pointer rounded" value={bar.color || '#FFD400'} onChange={(e) => setComp({ progressBar: { ...bar, color: e.target.value.toUpperCase() } }, 'bar')} aria-label="Progress bar colour" /></label>
                   <div className="join">{['top', 'bottom'].map((pos) => <button key={pos} type="button" className={`btn btn-xs join-item ${bar.position === pos || (pos === 'bottom' && bar.position !== 'top') ? 'btn-primary' : 'btn-outline'}`} onClick={() => setComp({ progressBar: { ...bar, position: pos } }, 'bar')}>{pos === 'top' ? 'Top' : 'Bottom'}</button>)}</div>
-                  <label className="flex flex-1 flex-col text-[11px]">Thickness<input type="range" min="0.004" max="0.04" step="0.002" className="range range-xs mt-1" value={bar.height ?? 0.012} onChange={(e) => setComp({ progressBar: { ...bar, height: Number(e.target.value) } }, 'bar')} /></label>
+                  <label className="flex flex-1 flex-col text-[11px]">Thickness<input type="range" min="0.004" max="0.04" step="0.002" className="range range-xs mt-1" value={bar.height ?? 0.004} onChange={(e) => setComp({ progressBar: { ...bar, height: Number(e.target.value) } }, 'bar')} /></label>
                 </div>
               )}
             </div>

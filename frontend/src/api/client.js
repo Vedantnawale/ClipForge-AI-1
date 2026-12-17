@@ -126,4 +126,5 @@ export const assetsApi = {
 export const metaApi = {
   health: () => api.get('/meta/health', { validateStatus: () => true }).then((r) => r.data),
   capabilities: () => api.get('/meta/capabilities').then((r) => r.data),
+  spelling: (words) => api.post('/meta/spelling', { words }).then((r) => r.data),
 };

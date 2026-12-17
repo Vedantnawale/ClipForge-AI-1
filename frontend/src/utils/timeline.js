@@ -378,7 +378,7 @@ export function toPatch(comp) {
     audio: [],
     transitions: comp.transitions.map((t) => strip({ afterItemId: t.afterItemId, type: t.type, duration: t.duration })),
     fadeIn: comp.fadeIn || 0, fadeOut: comp.fadeOut || 0,
-    progressBar: { enabled: Boolean(comp.progressBar?.enabled), color: comp.progressBar?.color || '#FFD400', position: comp.progressBar?.position === 'top' ? 'top' : 'bottom', height: comp.progressBar?.height ?? 0.012 },
+    progressBar: { enabled: Boolean(comp.progressBar?.enabled), color: comp.progressBar?.color || '#FFD400', position: comp.progressBar?.position === 'top' ? 'top' : 'bottom', height: comp.progressBar?.height ?? 0.004 },
     audioFx: { ducking: Boolean(comp.audioFx?.ducking), duckAmount: comp.audioFx?.duckAmount ?? 0.6, normalize: Boolean(comp.audioFx?.normalize), denoise: Boolean(comp.audioFx?.denoise) },
   };
 }

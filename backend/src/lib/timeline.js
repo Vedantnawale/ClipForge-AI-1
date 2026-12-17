@@ -348,7 +348,7 @@ export function buildCompositionArgs({ output, width, height, fps = 30, items, t
 
   // --- progress bar: a strip that slides in from the left until it fills the width at the end ---
   if (progressBar?.enabled) {
-    const bh = even(Math.max(4, H * Math.max(0.004, Math.min(0.05, progressBar.height ?? 0.012))));
+    const bh = even(Math.max(4, H * Math.max(0.004, Math.min(0.05, progressBar.height ?? 0.004))));
     const colour = /^#[0-9a-fA-F]{6}$/.test(progressBar.color || '') ? progressBar.color.slice(1) : 'FFD400';
     parts.push(`color=c=0x${colour}:s=${W}x${bh}:r=${fps}:d=${fmt(total)}[pb]`);
     parts.push(`${vcur}[pb]overlay=x='-w+w*t/${fmt(total)}':y=${progressBar.position === 'top' ? 0 : H - bh}:eof_action=pass[vpb]`);
