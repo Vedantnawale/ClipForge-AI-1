@@ -5,6 +5,7 @@ import { storage, keys } from '../../lib/storage/index.js';
 import { runProcess } from '../../lib/ffmpeg.js';
 import { buildCompositionArgs } from '../../lib/timeline.js';
 import { buildAss } from '../../lib/captions.js';
+import { hasEmoji, renderTitleImage } from '../../lib/titleImage.js';
 import { ProcessingError, CancelledError } from '../../lib/errors.js';
 import { romanizeDevanagari } from '../../lib/romanize.js';
 import { resolveForRender } from '../../services/compositionService.js';
@@ -21,16 +22,33 @@ async function renderComposition({ job, comp, project, outKey, resolution, fast,
   const plan = await resolveForRender(comp, project, { resolution });
   const assKey = keys.ass(`comp-${comp._id.toString()}-${job._id.toString()}`);
   let assPath = null;
+  const titlePngs = [];
   try {
-    if (plan.captionsEnabled && plan.captions.length) {
+    const captions = plan.captionsEnabled ? plan.captions : [];
+    // titles with emoji are drawn as images so the emoji keep their colours (libass draws them in one colour)
+    const assTexts = [];
+    for (const t of plan.texts) {
+      const img = hasEmoji(t.text) ? await renderTitleImage(t, { width: plan.width, height: plan.height }, config.CAPTION_FONT).catch((e) => { logger.warn({ err: e.message }, 'Title image failed, using plain text'); return null; }) : null;
+      if (!img) { assTexts.push(t); continue; }
+      await storage.ensureDir(assKey);
+      const png = `${storage.resolve(assKey)}.title${titlePngs.length}.png`;
+      await fsp.writeFile(png, img.buffer);
+      titlePngs.push(png);
+      const dur = t.end - t.start;
+      plan.inputs.push(png);
+      plan.inputRanges.push({ ss: 0, t: dur, loop: true });
+      plan.overlays.push({ inputIndex: plan.inputs.length - 1, in: 0, out: dur, start: t.start, px: img.box, opacity: 1, hasAudio: false, muted: true, volume: 0, inEffect: t.inEffect, inDuration: t.inDuration, outEffect: t.outEffect, outDuration: t.outDuration });
+    }
+    plan.texts = assTexts;
+    if (captions.length || plan.texts.length) {
       await storage.ensureDir(assKey);
       assPath = storage.resolve(assKey);
-      await fsp.writeFile(assPath, buildAss(plan.captions, { width: plan.width, height: plan.height }, plan.captionStyle, config.CAPTION_FONT), 'utf8');
+      await fsp.writeFile(assPath, buildAss(captions, { width: plan.width, height: plan.height }, plan.captionStyle, config.CAPTION_FONT, plan.texts), 'utf8');
     }
     await storage.ensureDir(outKey);
     const { args, duration } = buildCompositionArgs({
       output: storage.resolve(outKey), width: plan.width, height: plan.height,
-      items: plan.items, transitions: plan.transitions, overlays: plan.overlays, audio: plan.audio,
+      items: plan.items, transitions: plan.transitions, overlays: plan.overlays, audio: plan.audio, zooms: plan.zooms, progressBar: plan.progressBar, audioFx: plan.audioFx,
       inputs: plan.inputs, inputRanges: plan.inputRanges, fadeIn: plan.fadeIn, fadeOut: plan.fadeOut,
       assPath, format: fast ? 'mp4' : plan.format, fast,
     });
@@ -44,6 +62,7 @@ async function renderComposition({ job, comp, project, outKey, resolution, fast,
     return { ...plan, duration, sizeBytes: stat.size };
   } finally {
     if (assPath) await storage.remove(assKey).catch((e) => logger.warn({ err: e.message }, 'ASS cleanup failed'));
+    for (const png of titlePngs) await fsp.unlink(png).catch(() => {});
   }
 }
 

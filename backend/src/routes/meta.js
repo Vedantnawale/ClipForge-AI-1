@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { config } from '../config/env.js';
 import { dbState } from '../config/db.js';
 import { pingRedis } from '../config/redis.js';
-import { ffmpegCapabilities } from '../lib/ffmpeg.js';
+import { ffmpegCapabilities, runProcess } from '../lib/ffmpeg.js';
 import { aiHealth } from '../ai/transcription/client.js';
 import { listStrategies } from '../ai/highlight/index.js';
 import { asyncHandler } from '../lib/errors.js';
@@ -12,6 +12,21 @@ import { LAYOUTS, LAYOUT_INFO, AUTO_LAYOUT_INFO } from '../lib/layout.js';
 import { TRANSITION_TYPES, TRANSITION_INFO, MIN_TRANSITION, MAX_TRANSITION } from '../lib/timeline.js';
 
 const router = Router();
+
+/** Fonts the caption / title renderer can use: the ones from this list that are installed on the server (the configured default first). */
+const FONT_CHOICES = ['DejaVu Sans', 'Ubuntu', 'Ubuntu Condensed', 'Liberation Sans', 'Liberation Sans Narrow', 'Nimbus Sans', 'FreeSans', 'Noto Sans', 'Roboto', 'Open Sans', 'Poppins', 'Montserrat', 'Lato', 'Anton', 'Bebas Neue', 'Oswald', 'DejaVu Serif', 'Liberation Serif', 'Lohit Devanagari', 'Noto Sans Devanagari', 'Samyak Devanagari'];
+let fontCache;
+async function installedFonts() {
+  if (fontCache) return fontCache;
+  let found = [];
+  try {
+    const { stdout } = await runProcess('fc-list', [':', 'family'], { timeoutMs: 10_000 });
+    const families = new Set(stdout.split('\n').flatMap((l) => l.split(',')).map((f) => f.trim()).filter(Boolean));
+    found = FONT_CHOICES.filter((f) => families.has(f));
+  } catch { /* fontconfig missing: only the default is offered */ }
+  fontCache = [config.CAPTION_FONT, ...found.filter((f) => f !== config.CAPTION_FONT)];
+  return fontCache;
+}
 
 router.get('/health', asyncHandler(async (_req, res) => {
   const [redis, ffmpeg, ai] = await Promise.all([pingRedis(), ffmpegCapabilities(), aiHealth()]);
@@ -25,8 +40,10 @@ router.get('/health', asyncHandler(async (_req, res) => {
 }));
 
 router.get('/capabilities', asyncHandler(async (_req, res) => {
-  const [ffmpeg, ai] = await Promise.all([ffmpegCapabilities(), aiHealth()]);
+  const [ffmpeg, ai, fonts] = await Promise.all([ffmpegCapabilities(), aiHealth(), installedFonts()]);
   res.json({
+    fonts,
+    defaultFont: config.CAPTION_FONT,
     aspectRatios: ASPECT_RATIOS,
     languageModes: LANGUAGE_MODES,
     transcriptDisplay: TRANSCRIPT_DISPLAY,
@@ -39,7 +56,7 @@ router.get('/capabilities', asyncHandler(async (_req, res) => {
     faceDetection: Boolean(ai.available && ai.face_detection),
     smartFraming: Boolean(ai.available && ai.face_detection),
     transitions: TRANSITION_TYPES.map((id) => ({ id, ...TRANSITION_INFO[id], min: MIN_TRANSITION, max: MAX_TRANSITION })),
-    timeline: { assetTypes: ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac', 'mp4', 'mov', 'webm', 'mkv'], fps: 30 },
+    timeline: { assetTypes: ['mp3', 'wav', 'aac', 'm4a', 'ogg', 'flac', 'mp4', 'mov', 'webm', 'mkv', 'png', 'jpg', 'webp'], fps: 30 },
     maxUploadMb: config.MAX_UPLOAD_MB,
     maxSourceMinutes: Math.round(config.MAX_SOURCE_DURATION_SEC / 60),
     highlightStrategies: listStrategies(),

@@ -34,7 +34,7 @@ export const uploadAsset = multer({
   }),
   limits: { fileSize: config.maxUploadBytes, files: 1, fields: 10 },
   fileFilter: (_req, file, cb) => {
-    if (!assetExtension(file.originalname)) return cb(badRequest('Unsupported file type. Use mp3, wav, aac, m4a, ogg, flac or a video file (mp4, mov, webm, mkv…).'));
+    if (!assetExtension(file.originalname)) return cb(badRequest('Unsupported file type. Use mp3, wav, aac, m4a, ogg, flac, a video file (mp4, mov, webm, mkv…) or an image (png, jpg, webp).'));
     cb(null, true);
   },
 }).single('file');

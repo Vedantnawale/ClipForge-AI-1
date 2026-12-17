@@ -12,6 +12,7 @@ import { validateRange } from '../lib/time.js';
 import { loadOwnedProject, deleteProject, startAnalysis, cancelActive, startPreviewRender } from '../services/projectService.js';
 import { createBatchExport } from '../services/exportService.js';
 import { publishEvent } from '../lib/events.js';
+import { ensureProxy } from '../services/proxyService.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -159,6 +160,21 @@ router.get('/:projectId/source', asyncHandler(async (req, res) => {
   const container = project.source.container || '';
   const type = /webm/.test(container) ? 'video/webm' : /matroska/.test(container) ? 'video/x-matroska' : 'video/mp4';
   res.sendFile(storage.resolve(project.source.storageKey), { acceptRanges: true, cacheControl: false, headers: { 'Content-Type': type } });
+}));
+
+/** Asks for the light editing copy of the source (made once, in the background). Answers with its status; `retry` starts a failed one again. */
+router.post('/:projectId/proxy', asyncHandler(async (req, res) => {
+  const project = await loadOwnedProject(req.user._id, req.params.projectId);
+  if (!project.source?.storageKey) throw notFound('Source video not available');
+  const status = await ensureProxy(project, { retry: Boolean(req.body?.retry) });
+  res.json({ status });
+}));
+
+router.get('/:projectId/proxy', asyncHandler(async (req, res) => {
+  const project = await loadOwnedProject(req.user._id, req.params.projectId);
+  const s = project.source;
+  if (s?.proxyStatus !== 'ready' || !s.proxyKey || !(await storage.exists(s.proxyKey))) throw notFound('The editing copy is not ready');
+  res.sendFile(storage.resolve(s.proxyKey), { acceptRanges: true, cacheControl: false, headers: { 'Content-Type': 'video/mp4' } });
 }));
 
 router.get('/:projectId/thumbnail', asyncHandler(async (req, res) => {

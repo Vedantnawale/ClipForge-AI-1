@@ -1,5 +1,6 @@
 import { assTime } from './time.js';
 import { ensureWords, groupLines } from './words.js';
+import { overlayEffects, OVERLAY_ZOOM_FROM } from './timeline.js';
 
 /**
  * Builds ASS (Advanced SubStation Alpha) subtitle documents for libass.
@@ -53,6 +54,63 @@ function escapeAssText(text) {
 }
 
 const ALIGNMENT = { bottom: 2, center: 5, top: 8 };
+
+/** A font name is used as-is in the ASS style line, so it may only hold letters, digits, spaces and dashes. */
+export const safeFont = (name, fallback) => (typeof name === 'string' && /^[\p{L}\p{N} _-]{1,60}$/u.test(name.trim()) ? name.trim() : fallback);
+
+export const TEXT_DEFAULTS = { x: 0.5, y: 0.2, size: 0.06, color: '#FFFFFF', background: true, bgColor: '#000000', bold: true };
+
+/**
+ * Titles / text overlays as ASS: one style per text and one or two events.
+ * `texts` are [{ start, end, text, x, y, size, color, background, bgColor,
+ * bold, font, inEffect, inDuration, outEffect, outDuration }] with times in
+ * seconds on the output, `x` / `y` the centre of the text in fractions of the
+ * frame and `size` the font size as a fraction of the frame height. The appear
+ * / disappear effects are the overlay ones (fade, zoom, slide from a side); a
+ * text with both gets two events that meet in the middle, because ASS allows
+ * one \move per line. Returns `{ styles, events }` (lines to add to a script).
+ */
+export function buildTextEvents(texts, video, fontName = 'DejaVu Sans') {
+  const { width, height } = video;
+  const styles = [], events = [];
+  (texts || []).forEach((raw, k) => {
+    const t = { ...TEXT_DEFAULTS, ...raw };
+    const dur = t.end - t.start;
+    const body = escapeAssText(String(t.text || '').trim());
+    if (!(dur > 0.05) || !body) return;
+    const px = Math.max(8, Math.round(height * Math.max(0.01, Math.min(0.4, t.size))));
+    const box = t.background !== false;
+    const outline = box ? Math.max(2, Math.round(px * 0.22)) : Math.max(1, Math.round(px * 0.07));
+    styles.push(`Style: T${k},${safeFont(t.font, fontName)},${px},${hexToAss(t.color)},${hexToAss(t.color)},${box ? hexToAss(t.bgColor, '26') : '&H00000000'},&H00000000,${t.bold === false ? 0 : -1},0,0,0,100,100,0,0,${box ? 3 : 1},${outline},0,5,0,0,0,1`);
+    const x = Math.round(width * Math.max(0, Math.min(1, t.x))), y = Math.round(height * Math.max(0, Math.min(1, t.y)));
+    const { enter, exit } = overlayEffects(t, dur);
+    // a slide starts / ends one whole frame away, so the text is off screen whatever its width
+    const off = { left: [-width, 0], right: [width, 0], top: [0, -height], bottom: [0, height] };
+    const z = Math.round(OVERLAY_ZOOM_FROM * 100);
+    const line = (start, end, tags) => events.push(`Dialogue: 1,${assTime(start)},${assTime(end)},T${k},,0,0,0,,{\\an5${tags}}${body}`);
+    const enterTags = (ms) => {
+      if (enter.type === 'fade') return `\\pos(${x},${y})\\fad(${ms},0)`;
+      if (enter.type === 'zoom') return `\\pos(${x},${y})\\fscx${z}\\fscy${z}\\t(0,${ms},\\fscx100\\fscy100)`;
+      if (off[enter.type]) return `\\move(${x + off[enter.type][0]},${y + off[enter.type][1]},${x},${y},0,${ms})`;
+      return `\\pos(${x},${y})`;
+    };
+    const exitTags = (len, ms) => {
+      const from = Math.max(0, Math.round(len * 1000) - ms), to = Math.round(len * 1000);
+      if (exit.type === 'fade') return `\\pos(${x},${y})\\fad(0,${ms})`;
+      if (exit.type === 'zoom') return `\\pos(${x},${y})\\t(${from},${to},\\fscx${z}\\fscy${z})`;
+      if (off[exit.type]) return `\\move(${x},${y},${x + off[exit.type][0]},${y + off[exit.type][1]},${from},${to})`;
+      return `\\pos(${x},${y})`;
+    };
+    const inMs = Math.round(enter.duration * 1000), outMs = Math.round(exit.duration * 1000);
+    if (enter.type !== 'none' && exit.type !== 'none') {
+      const mid = t.start + dur / 2;
+      line(t.start, mid, enterTags(inMs));
+      line(mid, t.end, exitTags(t.end - mid, outMs));
+    } else if (exit.type !== 'none') line(t.start, t.end, exitTags(dur, outMs));
+    else line(t.start, t.end, enterTags(inMs));
+  });
+  return { styles, events };
+}
 
 export function wrapCaption(text, maxChars = 38) {
   const words = String(text).trim().split(/\s+/);
@@ -109,10 +167,13 @@ export function buildWordChunks(captions, { maxChars = 26, maxWords = 4 } = {}) 
  * @param {Array<{start:number,end:number,text:string,words?:Array}>} captions clip-relative
  * @param {{width:number,height:number}} video output dimensions
  * @param {object} style caption style (see validate.captionStyleSchema)
- * @param {string} fontName
+ * @param {string} fontName default font (the style's own `font` wins when set)
+ * @param {Array} texts title / text overlays to add (see buildTextEvents)
  */
-export function buildAss(captions, video, style = {}, fontName = 'DejaVu Sans') {
+export function buildAss(captions, video, style = {}, fontName = 'DejaVu Sans', texts = []) {
   const s = { ...DEFAULT_CAPTION_STYLE, ...(style || {}) };
+  const captionFont = safeFont(s.font, fontName);
+  const extra = buildTextEvents(texts, video, fontName);
   const animation = CAPTION_ANIMATIONS.includes(s.animation) ? s.animation : 'none';
   const { width, height } = video;
   const fontSize = Math.max(12, Math.min(140, Math.round((s.fontSize ?? 48) * (height / 1280))));
@@ -158,7 +219,8 @@ export function buildAss(captions, video, style = {}, fontName = 'DejaVu Sans') 
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${fontName},${fontSize},${primary},${secondary},&H00000000,${backColour},${bold},0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},${alignment},40,40,${marginV},1`,
+    `Style: Default,${captionFont},${fontSize},${primary},${secondary},&H00000000,${backColour},${bold},0,0,0,100,100,0,0,${borderStyle},${outline},${shadow},${alignment},40,40,${marginV},1`,
+    ...extra.styles,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -174,7 +236,7 @@ export function buildAss(captions, video, style = {}, fontName = 'DejaVu Sans') 
       const text = prep(wrapCaption(c.text, Math.max(16, maxChars + 8)));
       if (text) dialogue(c.start, c.end, text);
     }
-    return header.concat(events).join('\n') + '\n';
+    return header.concat(events, extra.events).join('\n') + '\n';
   }
 
   const chunks = buildWordChunks(captions, { maxChars, maxWords: Math.max(1, Math.min(8, s.maxWordsPerLine || 4)) });
@@ -222,7 +284,7 @@ export function buildAss(captions, video, style = {}, fontName = 'DejaVu Sans') 
       dialogue(start, end, runs.join(''));
     }
   }
-  return header.concat(events).join('\n') + '\n';
+  return header.concat(events, extra.events).join('\n') + '\n';
 }
 
 export function buildSrt(captions) {

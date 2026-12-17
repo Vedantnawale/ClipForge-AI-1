@@ -30,6 +30,11 @@ const clipOverlaySchema = new mongoose.Schema(
     muted: { type: Boolean, default: true },
     /** Hide the burned-in captions while this overlay is on screen. */
     hideCaptions: { type: Boolean, default: false },
+    /** How it appears / disappears: none | fade | zoom | left | right | top | bottom (lib/timeline.js OVERLAY_EFFECTS), and for how long. */
+    inEffect: { type: String, default: 'none' },
+    inDuration: { type: Number, default: 0.5 },
+    outEffect: { type: String, default: 'none' },
+    outDuration: { type: Number, default: 0.5 },
     label: { type: String, maxlength: 140 },
   },
   { _id: false },
@@ -52,6 +57,39 @@ const clipAudioSchema = new mongoose.Schema(
   { _id: false },
 );
 
+/** Title / text overlay attached to a video item (see lib/captions.js buildTextEvents). */
+const clipTextSchema = new mongoose.Schema(
+  {
+    id: { type: String, required: true },
+    text: { type: String, required: true, maxlength: 300 },
+    at: { type: Number, default: 0 },
+    in: { type: Number, default: 0 },
+    out: { type: Number, required: true },
+    x: { type: Number, default: 0.5 },
+    y: { type: Number, default: 0.2 },
+    size: { type: Number, default: 0.06 },
+    color: { type: String, default: '#FFFFFF' },
+    background: { type: Boolean, default: true },
+    bgColor: { type: String, default: '#000000' },
+    bold: { type: Boolean, default: true },
+    font: { type: String },
+    inEffect: { type: String, default: 'none' },
+    inDuration: { type: Number, default: 0.5 },
+    outEffect: { type: String, default: 'none' },
+    outDuration: { type: Number, default: 0.5 },
+  },
+  { _id: false },
+);
+
+/** Punch-in zoom attached to a video item. */
+const clipZoomSchema = new mongoose.Schema(
+  { id: { type: String, required: true }, at: { type: Number, default: 0 }, in: { type: Number, default: 0 }, out: { type: Number, required: true }, amount: { type: Number, default: 0.15 } },
+  { _id: false },
+);
+
+/** A removed range (cut-out pause), in the seconds of the item's own file. */
+const cutSchema = new mongoose.Schema({ start: { type: Number, required: true }, end: { type: Number, required: true } }, { _id: false });
+
 const videoItemSchema = new mongoose.Schema(
   {
     id: { type: String, required: true },
@@ -70,6 +108,9 @@ const videoItemSchema = new mongoose.Schema(
     overlays: { type: [clipOverlaySchema], default: [] },
     music: { type: [clipAudioSchema], default: [] },
     sfx: { type: [clipAudioSchema], default: [] },
+    texts: { type: [clipTextSchema], default: [] },
+    zooms: { type: [clipZoomSchema], default: [] },
+    cuts: { type: [cutSchema], default: [] },
   },
   { _id: false },
 );
@@ -140,6 +181,7 @@ const captionStyleSchema = new mongoose.Schema(
     highlightColor: { type: String, default: DEFAULT_CAPTION_STYLE.highlightColor },
     uppercase: { type: Boolean },
     maxWordsPerLine: { type: Number, default: DEFAULT_CAPTION_STYLE.maxWordsPerLine },
+    font: { type: String },
   },
   { _id: false },
 );
@@ -174,6 +216,10 @@ const compositionSchema = new mongoose.Schema(
     transitions: { type: [transitionSchema], default: [] },
     fadeIn: { type: Number, default: 0 },
     fadeOut: { type: Number, default: 0 },
+    /** A bar that fills across the frame as the video plays. */
+    progressBar: { enabled: { type: Boolean, default: false }, color: { type: String, default: '#FFD400' }, position: { type: String, enum: ['top', 'bottom'], default: 'bottom' }, height: { type: Number, default: 0.012 } },
+    /** Audio clean-up on export: music ducks under the voice, even loudness, hiss reduction. */
+    audioFx: { ducking: { type: Boolean, default: false }, duckAmount: { type: Number, default: 0.6 }, normalize: { type: Boolean, default: false }, denoise: { type: Boolean, default: false } },
     /** Incremented on every change; previews and exports record the version they rendered. */
     version: { type: Number, default: 1 },
     preview: { type: previewSchema, default: () => ({}) },
@@ -207,6 +253,8 @@ compositionSchema.methods.toPublic = function toPublic() {
     transitions: o.transitions,
     fadeIn: this.fadeIn,
     fadeOut: this.fadeOut,
+    progressBar: o.progressBar || { enabled: false, color: '#FFD400', position: 'bottom', height: 0.012 },
+    audioFx: o.audioFx || { ducking: false, duckAmount: 0.6, normalize: false, denoise: false },
     version: this.version,
     preview: { status: preview.status === 'ready' && preview.version !== this.version ? 'stale' : preview.status || 'none', error: preview.error || null, renderedAt: preview.renderedAt || null, version: preview.version || null, ready: preview.status === 'ready' },
     createdAt: this.createdAt,

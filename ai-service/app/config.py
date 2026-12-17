@@ -40,6 +40,8 @@ class Settings:
     language_detection_segments: int = int(os.getenv("WHISPER_LANGUAGE_DETECTION_SEGMENTS", "3"))
     # Paths the service is allowed to read audio from (comma separated). Empty = any absolute path.
     allowed_roots: list[str] = [p for p in os.getenv("AI_ALLOWED_AUDIO_ROOTS", "").split(",") if p.strip()]
+    # Load the Whisper model in the background when the service starts (same as POST /warmup).
+    preload: bool = _bool(os.getenv("WHISPER_PRELOAD"), True)
     max_jobs_kept: int = 50
 
 

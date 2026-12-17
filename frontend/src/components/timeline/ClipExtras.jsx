@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Layers, Music, Volume2, Plus, Trash2, Scissors, ChevronDown, ChevronRight } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ban, Blend, Layers, Maximize2, Minimize2, Music, Volume2, Plus, Trash2, Scissors, ChevronDown, ChevronRight } from 'lucide-react';
 import { Field } from '../ui.jsx';
-import { ATTACHMENT_KINDS, ATTACHMENT_LABEL, attachmentsOf, itemDuration, mediaDuration, newId, setAttachments, updateAttachment, removeAttachment, splitAttachment } from '../../utils/timeline.js';
+import { ATTACHMENT_KINDS, ATTACHMENT_LABEL, MAX_OVERLAY_EFFECT, OVERLAY_EFFECTS, OVERLAY_EFFECT_LABEL, attachmentsOf, itemDuration, mediaDuration, newId, setAttachments, updateAttachment, removeAttachment, splitAttachment } from '../../utils/timeline.js';
 import { formatDuration } from '../../utils/format.js';
 
 /**
@@ -19,12 +19,12 @@ const ICONS = { overlay: Layers, music: Music, sfx: Volume2 };
 const TAB_LABEL = { overlay: 'Overlays', music: 'Music', sfx: 'Effects' };
 const TAB_TITLE = { overlay: 'Picture-in-picture overlays on this clip', music: 'Music under this clip', sfx: 'Sound effects on this clip' };
 const HINT = {
-  overlay: 'A video file shown in a box on top of this clip (picture in picture).',
+  overlay: 'A video or an image (logo, sticker, screenshot) shown in a box on top of this clip.',
   music: 'Plays under this clip only, with a soft fade in and out by default.',
   sfx: 'Short sounds placed at a moment inside this clip.',
 };
 
-function NumberField({ label, value, onChange, min = 0, max, step = 0.1 }) {
+export function NumberField({ label, value, onChange, min = 0, max, step = 0.1 }) {
   return (
     <Field label={label}>
       <input type="number" className="input input-bordered input-xs w-full" value={Number.isFinite(value) ? r3(value) : 0} min={min} max={max} step={step} onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) onChange(n); }} />
@@ -32,21 +32,48 @@ function NumberField({ label, value, onChange, min = 0, max, step = 0.1 }) {
   );
 }
 
+// An arrow shows which way the overlay moves: it comes in from the left moving right, and leaves to the left moving left.
+const EFFECT_ICON = {
+  in: { none: Ban, fade: Blend, zoom: Maximize2, left: ArrowRight, right: ArrowLeft, top: ArrowDown, bottom: ArrowUp },
+  out: { none: Ban, fade: Blend, zoom: Minimize2, left: ArrowLeft, right: ArrowRight, top: ArrowUp, bottom: ArrowDown },
+};
+
+/** Picks how an overlay appears (`side` 'in') or disappears ('out') and for how long. */
+export function EffectPicker({ side, type, duration, max, onChange }) {
+  const current = OVERLAY_EFFECTS.includes(type) ? type : 'none';
+  const top = Math.max(0.1, Math.min(MAX_OVERLAY_EFFECT, max));
+  const len = Math.min(duration ?? 0.5, top);
+  return (
+    <div className="mt-2" data-testid={`overlay-effect-${side}`}>
+      <div className="pb-1 text-xs font-medium">{side === 'in' ? 'Appears with' : 'Disappears with'}</div>
+      <div className="grid grid-cols-4 gap-1" role="radiogroup" aria-label={side === 'in' ? 'How the overlay appears' : 'How the overlay disappears'}>
+        {OVERLAY_EFFECTS.map((fx) => {
+          const Icon = EFFECT_ICON[side][fx];
+          const label = OVERLAY_EFFECT_LABEL[side][fx];
+          return <button key={fx} type="button" role="radio" aria-checked={current === fx} title={label} className={`btn btn-xs h-auto min-h-0 flex-col gap-0.5 px-1 py-1 font-normal normal-case ${current === fx ? 'btn-primary' : 'btn-outline'}`} onClick={() => onChange({ [side === 'in' ? 'inEffect' : 'outEffect']: fx })}><Icon size={13} /><span className="text-[10px] leading-none">{label}</span></button>;
+        })}
+      </div>
+      {current !== 'none' && <Field label={`${side === 'in' ? 'Takes' : 'Lasts'} ${len.toFixed(1)}s`}><input type="range" className="range range-xs" min="0.1" max={top} step="0.1" value={len} onChange={(e) => onChange({ [side === 'in' ? 'inDuration' : 'outDuration']: Number(e.target.value) })} /></Field>}
+    </div>
+  );
+}
+
 /** A new attachment of `kind` from asset `a`, placed `at` seconds into a clip of `clipDur` seconds. */
 export function newAttachment(kind, a, at, clipDur) {
   const room = Math.max(0.3, clipDur - at);
-  if (kind === 'overlay') return { id: newId(), asset: a.id, at: r3(at), in: 0, out: r3(Math.min(a.duration, 10, room)), box: { x: 0, y: 0, w: 1, h: 1 }, opacity: 1, volume: 1, muted: true, hideCaptions: false, label: a.name };
+  // a still image has no length of its own: it shows for 5 seconds until its bar is dragged longer
+  if (kind === 'overlay') return { id: newId(), asset: a.id, at: r3(at), in: 0, out: r3(Math.min(a.kind === 'image' ? 5 : a.duration, 10, room)), box: { x: 0, y: 0, w: 1, h: 1 }, opacity: 1, volume: 1, muted: true, hideCaptions: false, inEffect: 'none', inDuration: 0.5, outEffect: 'none', outDuration: 0.5, label: a.name };
   if (kind === 'music') return { id: newId(), asset: a.id, at: r3(at), in: 0, out: r3(Math.min(a.duration, room)), volume: 0.35, fadeIn: 1, fadeOut: 2, muted: false, label: a.name };
   return { id: newId(), asset: a.id, at: r3(at), in: 0, out: r3(Math.min(a.duration, room)), volume: 1, fadeIn: 0, fadeOut: 0, muted: false, label: a.name };
 }
 
 /** Which uploaded files can be used for `kind`. */
-export const assetsFor = (assets, kind) => (kind === 'overlay' ? assets.filter((a) => a.kind === 'video') : assets.filter((a) => a.hasAudio));
+export const assetsFor = (assets, kind) => (kind === 'overlay' ? assets.filter((a) => a.kind === 'video' || a.kind === 'image') : assets.filter((a) => a.hasAudio));
 
 export default function ClipExtras({ comp, ctx, item, position, playhead, sub, onSelectSub, onChange, plain = false }) {
   const [tab, setTab] = useState(sub?.kind || 'overlay');
   const [pick, setPick] = useState('');
-  useEffect(() => { if (sub?.kind && sub.kind !== tab) setTab(sub.kind); }, [sub?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (ATTACHMENT_KINDS.includes(sub?.kind) && sub.kind !== tab) setTab(sub.kind); }, [sub?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setPick(''); }, [tab, item.id]);
 
   const clipDur = itemDuration(item);
@@ -60,6 +87,13 @@ export default function ClipExtras({ comp, ctx, item, position, playhead, sub, o
     const a = ctx.assets.find((x) => x.id === pick);
     if (!a) return;
     const x = newAttachment(tab, a, headAt, clipDur);
+    // a picture starts as a small box in the top-right corner with its own proportions (a logo), not stretched over the whole frame
+    if (a.kind === 'image' && a.width > 0 && a.height > 0) {
+      const [rw, rh] = String(comp.aspectRatio || '').split(':').map(Number);
+      const frame = rw > 0 && rh > 0 ? rw / rh : (ctx.project?.source?.width || 16) / (ctx.project?.source?.height || 9);
+      const w = 0.3, h = Math.max(0.05, Math.min(1, w * frame * (a.height / a.width)));
+      x.box = { x: 0.66, y: 0.04, w, h: r3(h) };
+    }
     onChange(setAttachments(comp, item.id, tab, [...list, x]), `Add ${ATTACHMENT_LABEL[tab].toLowerCase()}`);
     onSelectSub({ kind: tab, id: x.id });
     setPick('');
@@ -116,6 +150,8 @@ export default function ClipExtras({ comp, ctx, item, position, playhead, sub, o
                         <Field label={`Height ${Math.round(x.box.h * 100)}%`}><input type="range" className="range range-xs" min="0.05" max="1" step="0.01" value={x.box.h} onChange={(e) => update(x, { box: { ...x.box, h: Number(e.target.value) } })} /></Field>
                       </div>
                       <Field label={`Opacity ${Math.round((x.opacity ?? 1) * 100)}%`}><input type="range" className="range range-xs" min="0" max="1" step="0.05" value={x.opacity ?? 1} onChange={(e) => update(x, { opacity: Number(e.target.value) })} /></Field>
+                      <EffectPicker side="in" type={x.inEffect} duration={x.inDuration} max={Math.min(dur, clipDur - (x.at || 0)) / 2} onChange={(patch) => update(x, patch, 'Overlay effect')} />
+                      <EffectPicker side="out" type={x.outEffect} duration={x.outDuration} max={Math.min(dur, clipDur - (x.at || 0)) / 2} onChange={(patch) => update(x, patch, 'Overlay effect')} />
                       <label className="label cursor-pointer justify-start gap-2 py-1"><input type="checkbox" className="checkbox checkbox-xs" checked={x.muted !== false} onChange={(e) => update(x, { muted: e.target.checked })} /><span className="label-text text-xs">Mute the overlay&apos;s own audio</span></label>
                       <label className="label cursor-pointer justify-start gap-2 py-1"><input type="checkbox" className="checkbox checkbox-xs" checked={Boolean(x.hideCaptions)} onChange={(e) => update(x, { hideCaptions: e.target.checked }, 'Captions on overlay')} /><span className="label-text text-xs">Hide captions while this overlay shows</span></label>
                       {x.muted === false && <Field label={`Overlay volume ${Math.round((x.volume ?? 1) * 100)}%`}><input type="range" className="range range-xs" min="0" max="2" step="0.05" value={x.volume ?? 1} onChange={(e) => update(x, { volume: Number(e.target.value) })} /></Field>}
@@ -145,8 +181,8 @@ export default function ClipExtras({ comp, ctx, item, position, playhead, sub, o
       <div className="mt-2 flex items-end gap-1">
         <Field label={`Add ${tab === 'overlay' ? 'an overlay' : tab === 'music' ? 'music' : 'a sound effect'} ${inClip ? `at ${formatDuration(headAt, { ms: true })} into the clip` : 'at the clip start'}`}>
           <select className="select select-bordered select-xs w-full" value={pick} onChange={(e) => setPick(e.target.value)}>
-            <option value="">{choices.length ? 'Choose a file…' : tab === 'overlay' ? 'No video file uploaded yet (use Add file)' : 'No audio file uploaded yet (use Add file)'}</option>
-            {choices.map((a) => <option key={a.id} value={a.id}>{a.name} · {formatDuration(a.duration)}</option>)}
+            <option value="">{choices.length ? 'Choose a file…' : tab === 'overlay' ? 'No video or image uploaded yet (use Add file)' : 'No audio file uploaded yet (use Add file)'}</option>
+            {choices.map((a) => <option key={a.id} value={a.id}>{a.name} · {a.kind === 'image' ? 'image' : formatDuration(a.duration)}</option>)}
           </select>
         </Field>
         <button type="button" className="btn btn-primary btn-xs mb-[1px]" onClick={add} disabled={!pick}><Plus size={12} /> Add</button>

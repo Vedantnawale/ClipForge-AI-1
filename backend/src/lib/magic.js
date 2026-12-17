@@ -30,12 +30,56 @@ export async function sniffFile(filePath) {
   }
 }
 
+/**
+ * Whether an MP4 is laid out badly for playing in a browser: fragmented
+ * (`moof` boxes, as many downloaders write) or with its index (`moov`) after
+ * the media data. A browser has to read through a fragmented file before it
+ * can play or seek, which takes tens of seconds on a long video; repacking
+ * the same streams with the index first fixes that without re-encoding.
+ * Reads only the box headers. Returns false for anything that is not an MP4.
+ */
+export async function mp4NeedsRepack(filePath) {
+  const fh = await fsp.open(filePath, 'r');
+  try {
+    const { size } = await fh.stat();
+    const head = Buffer.alloc(16);
+    let pos = 0, sawFtyp = false;
+    for (let i = 0; i < 64 && pos + 8 <= size; i += 1) {
+      const { bytesRead } = await fh.read(head, 0, 16, pos);
+      if (bytesRead < 8) break;
+      let len = head.readUInt32BE(0);
+      const type = head.toString('latin1', 4, 8);
+      if (len === 1 && bytesRead >= 16) len = Number(head.readBigUInt64BE(8));
+      else if (len === 0) len = size - pos;
+      if (i === 0 && type !== 'ftyp') return false;
+      if (type === 'ftyp') sawFtyp = true;
+      if (type === 'moof') return sawFtyp; // fragmented
+      if (type === 'mdat') return sawFtyp; // media before the index
+      if (type === 'moov') {
+        // index first: fine unless fragments follow it
+        const next = pos + len;
+        if (next + 8 > size) return false;
+        const after = await fh.read(head, 0, 8, next);
+        return after.bytesRead >= 8 && head.toString('latin1', 4, 8) === 'moof';
+      }
+      if (len < 8) break;
+      pos += len;
+    }
+    return false;
+  } finally {
+    await fh.close();
+  }
+}
+
 export const AUDIO_EXTENSIONS = ['.mp3', '.wav', '.aac', '.m4a', '.ogg', '.oga', '.flac', '.opus'];
 
 /** Extension of a timeline asset (audio or video), or null when unsupported. */
+export const IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp'];
+export const isImageExtension = (ext) => IMAGE_EXTENSIONS.includes(String(ext || '').toLowerCase());
+
 export function assetExtension(filename) {
   const ext = path.extname(filename || '').toLowerCase();
-  return ALLOWED_EXTENSIONS.includes(ext) || AUDIO_EXTENSIONS.includes(ext) ? ext : null;
+  return ALLOWED_EXTENSIONS.includes(ext) || AUDIO_EXTENSIONS.includes(ext) || IMAGE_EXTENSIONS.includes(ext) ? ext : null;
 }
 
 export function safeExtension(filename) {

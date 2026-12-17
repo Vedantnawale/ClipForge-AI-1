@@ -1,0 +1,181 @@
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { keepRanges, keptDuration, cutTime, placeAttachments, buildCompositionArgs } from '../src/lib/timeline.js';
+import { buildAss, buildTextEvents, safeFont } from '../src/lib/captions.js';
+import { peaksFromPcm, buildRenderArgs, buildProxyArgs } from '../src/lib/ffmpeg.js';
+import { videoItemSchema, compositionSchema, captionStyleSchema } from '../src/lib/validate.js';
+import { assetExtension, isImageExtension } from '../src/lib/magic.js';
+import { hasEmoji, titleMetrics, titleHtml } from '../src/lib/titleImage.js';
+
+const band = { width: 720, height: 1280, stack: null, layout: 'fill', bands: [{ crop: { x: 0, y: 0, w: 720, h: 1280 }, out: { x: 0, y: 0, w: 720, h: 1280 }, mode: 'crop', needsCrop: false }] };
+const item = (id, len, extra = {}) => ({ id, inputIndex: 0, in: 0, out: len, hasAudio: true, layout: band, ...extra });
+const graph = (p) => { const { args } = buildCompositionArgs({ output: 'out.mp4', width: 720, height: 1280, inputs: ['a.mp4', 'm.mp3', 's.mp3'], inputRanges: [{ ss: 0, t: 10 }, { ss: 0, t: 10 }, { ss: 0, t: 1 }], ...p }); return { args, fc: args[args.indexOf('-filter_complex') + 1] }; };
+
+describe('cut-out pauses', () => {
+  const v = { in: 10, out: 30, cuts: [{ start: 12, end: 14 }, { start: 20, end: 21 }, { start: 40, end: 50 }] };
+  test('keepRanges leaves the parts between the cuts, ignoring cuts outside the item', () => {
+    assert.deepEqual(keepRanges(v), [{ in: 10, out: 12 }, { in: 14, out: 20 }, { in: 21, out: 30 }]);
+    assert.equal(keptDuration(v), 17);
+    assert.deepEqual(keepRanges({ in: 5, out: 9 }), [{ in: 5, out: 9 }]);
+  });
+  test('overlapping cuts merge and slivers between them are dropped', () => {
+    assert.deepEqual(keepRanges({ in: 0, out: 10, cuts: [{ start: 2, end: 5 }, { start: 4, end: 6 }, { start: 6.03, end: 7 }] }), [{ in: 0, out: 2 }, { in: 7, out: 10 }]);
+  });
+  test('a clip that is cut away completely stays whole (never an empty render)', () => {
+    assert.deepEqual(keepRanges({ in: 0, out: 3, cuts: [{ start: 0, end: 3 }] }), [{ in: 0, out: 3 }]);
+  });
+  test('cutTime moves an editor time to where it lands once the pauses are gone', () => {
+    assert.equal(cutTime(v, 1), 1); // before the first cut
+    assert.equal(cutTime(v, 3), 2); // inside the first cut: snaps to the cut
+    assert.equal(cutTime(v, 5), 3); // after it: 2 s earlier
+    assert.equal(cutTime(v, 20), 17); // the end
+  });
+});
+
+describe('titles, zooms and the rest in the timeline render', () => {
+  test('placeAttachments also places titles and zooms', () => {
+    const video = [{ id: 'a', in: 0, out: 10, texts: [{ id: 't', at: 2, in: 0, out: 3, text: 'hi' }, { id: 'late', at: 11, in: 0, out: 2, text: 'x' }], zooms: [{ id: 'z', at: 8, in: 0, out: 5, amount: 0.2 }] }];
+    const placed = placeAttachments(video, [{ start: 5, end: 15, duration: 10 }]);
+    assert.equal(placed.texts.length, 1);
+    assert.equal(placed.texts[0].start, 7);
+    assert.equal(placed.zooms[0].start, 13);
+    assert.equal(placed.zooms[0].out, 2); // cut at the end of its clip
+  });
+  test('a punch-in zoom scales the joined picture per frame and crops back to the frame', () => {
+    const { fc } = graph({ items: [item('a', 10)], zooms: [{ start: 2, in: 0, out: 1.5, amount: 0.2 }] });
+    assert.match(fc, /scale=w='iw\*\(1\+0\.200\*clip\(\(t-2\)\/0\.250,0,1\)\*clip\(\(3\.500-t\)\/0\.250,0,1\)\)'/);
+    assert.match(fc, /eval=frame,crop=720:1280:\(iw-720\)\*0\.5:\(ih-1280\)\*0\.4\[vz\]/);
+  });
+  test('no zoom, bar or audio clean-up leaves the graph as it was', () => {
+    const { fc } = graph({ items: [item('a', 10)] });
+    assert.doesNotMatch(fc, /\[vz\]|\[pb\]|loudnorm|afftdn|sidechaincompress/);
+  });
+  test('the progress bar is a colour strip that slides in over the whole length', () => {
+    const { fc } = graph({ items: [item('a', 10)], progressBar: { enabled: true, color: '#FF0055', position: 'top', height: 0.01 } });
+    assert.match(fc, /color=c=0xFF0055:s=720x12:r=30:d=10\[pb\]/);
+    assert.match(fc, /\[pb\]overlay=x='-w\+w\*t\/10':y=0:eof_action=pass\[vpb\]/);
+  });
+  test('ducking compresses the music with the voice as the key; sound effects are not ducked', () => {
+    const audio = [{ inputIndex: 1, in: 0, out: 10, start: 0, volume: 0.5, hasAudio: true, track: 'music' }, { inputIndex: 2, in: 0, out: 1, start: 3, volume: 1, hasAudio: true, track: 'sfx' }];
+    const { fc } = graph({ items: [item('a', 10)], audio, audioFx: { ducking: true, duckAmount: 0.5 } });
+    assert.match(fc, /\[a0\]asplit=2\[avoice\]\[akey\]/);
+    assert.match(fc, /\[m0\]\[akey\]sidechaincompress=threshold=0\.03:ratio=11:attack=20:release=400\[aduck\]/);
+    assert.match(fc, /\[avoice\]\[m1\]\[aduck\]amix=inputs=3/);
+    const plain = graph({ items: [item('a', 10)], audio }).fc;
+    assert.match(plain, /\[a0\]\[m1\]\[m0\]amix=inputs=3/);
+    assert.doesNotMatch(plain, /sidechaincompress/);
+  });
+  test('hiss reduction runs on the voice, loudness on the final mix', () => {
+    const { fc } = graph({ items: [item('a', 10)], audioFx: { denoise: true, normalize: true } });
+    assert.match(fc, /\[a0\]highpass=f=80,afftdn=nf=-25\[aden\]/);
+    assert.match(fc, /\[aden\]loudnorm=I=-14:TP=-1\.5:LRA=11,aresample=48000,aresample=async=1\[aout\]/);
+  });
+  test('an image overlay is a looped still input', () => {
+    const { args } = buildCompositionArgs({ output: 'o.mp4', width: 720, height: 1280, items: [item('a', 10)], overlays: [{ inputIndex: 1, in: 0, out: 4, start: 1, box: { x: 0, y: 0, w: 0.3, h: 0.1 }, hasAudio: false, muted: true }], inputs: ['a.mp4', 'logo.png'], inputRanges: [{ ss: 0, t: 10 }, { ss: 0, t: 4, loop: true }] });
+    const i = args.indexOf('logo.png');
+    assert.deepEqual(args.slice(i - 7, i), ['-loop', '1', '-framerate', '30', '-t', '4.500', '-i']);
+  });
+  test('a title drawn as an image sits at its exact pixels and slides one whole frame', () => {
+    const { args } = buildCompositionArgs({ output: 'o.mp4', width: 720, height: 1280, items: [item('a', 10)], overlays: [{ inputIndex: 1, in: 0, out: 4, start: 1, px: { x: -20, y: 300, w: 30, h: 22 }, hasAudio: false, muted: true, inEffect: 'left', inDuration: 0.5 }], inputs: ['a.mp4', 't.png'], inputRanges: [{ ss: 0, t: 10 }, { ss: 0, t: 4, loop: true }] });
+    const fc = args[args.indexOf('-filter_complex') + 1];
+    assert.match(fc, /scale=30:22:flags=bicubic/);
+    assert.match(fc, /overlay='-20\+\(-720\)\*\(1-min\(1,max\(0,\(t-1\)\/0\.500\)\)\)':300:/);
+  });
+});
+
+describe('titles with emoji', () => {
+  test('hasEmoji spots emoji and ignores plain and Hindi text', () => {
+    assert.ok(hasEmoji('Wait for it 🔥'));
+    assert.ok(hasEmoji('❤️'));
+    assert.ok(!hasEmoji('Wait for it #1'));
+    assert.ok(!hasEmoji('यह देखो'));
+  });
+  test('titleMetrics follows the preview: boxed titles get padding, plain ones a glow', () => {
+    const boxed = titleMetrics({ text: 'a', size: 0.05 }, 1280);
+    assert.equal(Math.round(boxed.px * 100) / 100, 55.04);
+    assert.ok(boxed.pad > 0 && boxed.glow === 0);
+    const plain = titleMetrics({ text: 'a', size: 0.05, background: false }, 1280);
+    assert.ok(plain.pad === 0 && plain.glow > 0);
+  });
+  test('titleHtml escapes the text and keeps one row per line', () => {
+    const html = titleHtml({ text: '<b>Hi</b> 🔥\nsecond', size: 0.05, font: 'Ubuntu', color: '#FFD400' }, 1280);
+    assert.ok(!html.includes('<b>Hi</b>'));
+    assert.match(html, /&#60;b&#62;Hi&#60;\/b&#62; <i>🔥<\/i>/); // the emoji is wrapped so it takes the colour font
+    assert.equal(html.match(/<span>/g).length, 2);
+    assert.match(html, /font-family:"Ubuntu"/);
+    assert.match(html, /color:#FFD400/);
+  });
+});
+
+describe('title text in the caption file', () => {
+  const video = { width: 720, height: 1280 };
+  test('one style and one event per title, placed by its centre', () => {
+    const { styles, events } = buildTextEvents([{ start: 1, end: 4, text: 'Hook {line}\nsecond', x: 0.5, y: 0.25, size: 0.05, color: '#FFD400' }], video);
+    assert.equal(styles.length, 1);
+    assert.match(styles[0], /^Style: T0,DejaVu Sans,64,&H0000D4FF,/);
+    assert.match(styles[0], /,3,14,0,5,0,0,0,1$/); // box, padding, centred
+    assert.equal(events.length, 1);
+    assert.match(events[0], /^Dialogue: 1,0:00:01\.00,0:00:04\.00,T0,,0,0,0,,\{\\an5\\pos\(360,320\)\}Hook \(line\)\\Nsecond$/);
+  });
+  test('appear and disappear effects become fade, move and scale tags; both together split the title in the middle', () => {
+    const one = buildTextEvents([{ start: 0, end: 4, text: 'a', inEffect: 'fade', inDuration: 0.5 }], video).events;
+    assert.match(one[0], /\\fad\(500,0\)/);
+    const both = buildTextEvents([{ start: 0, end: 4, text: 'a', x: 0.5, y: 0.5, inEffect: 'left', inDuration: 0.5, outEffect: 'zoom', outDuration: 1 }], video).events;
+    assert.equal(both.length, 2);
+    assert.match(both[0], /0:00:00\.00,0:00:02\.00.*\\move\(-360,640,360,640,0,500\)/);
+    assert.match(both[1], /0:00:02\.00,0:00:04\.00.*\\t\(1000,2000,\\fscx30\\fscy30\)/);
+  });
+  test('empty titles are skipped, and a title alone still makes a caption file', () => {
+    assert.equal(buildTextEvents([{ start: 0, end: 2, text: '   ' }], video).events.length, 0);
+    const ass = buildAss([], video, { animation: 'karaoke' }, 'DejaVu Sans', [{ start: 0, end: 2, text: 'Only a title' }]);
+    assert.match(ass, /Style: T0,/);
+    assert.match(ass, /Only a title/);
+  });
+  test('the caption font comes from the style when it is a safe name', () => {
+    assert.match(buildAss([{ start: 0, end: 1, text: 'x' }], video, { animation: 'none', font: 'Ubuntu' }), /Style: Default,Ubuntu,/);
+    assert.match(buildAss([{ start: 0, end: 1, text: 'x' }], video, { animation: 'none', font: 'Bad,Name' }, 'DejaVu Sans'), /Style: Default,DejaVu Sans,/);
+    assert.equal(safeFont('Lohit Devanagari', 'x'), 'Lohit Devanagari');
+    assert.equal(safeFont('a\nStyle: evil', 'x'), 'x');
+  });
+});
+
+describe('schemas and small helpers', () => {
+  test('a video item accepts titles, zooms and cuts, with defaults', () => {
+    const v = videoItemSchema.parse({ id: 'a', kind: 'clip', clip: 'a'.repeat(24), in: 0, out: 10, texts: [{ id: 't', text: 'Hi', out: 3 }], zooms: [{ id: 'z', at: 1, out: 1.5 }], cuts: [{ start: 2, end: 3 }] });
+    assert.equal(v.texts[0].size, 0.06);
+    assert.equal(v.texts[0].background, true);
+    assert.equal(v.zooms[0].amount, 0.15);
+    assert.equal(videoItemSchema.safeParse({ id: 'a', kind: 'source', in: 0, out: 10, cuts: [{ start: 3, end: 3 }] }).success, false);
+    assert.equal(videoItemSchema.safeParse({ id: 'a', kind: 'source', in: 0, out: 10, texts: [{ id: 't', text: '', out: 3 }] }).success, false);
+  });
+  test('progress bar, audio clean-up and the caption font validate', () => {
+    const c = compositionSchema.partial().parse({ progressBar: { enabled: true }, audioFx: { ducking: true } });
+    assert.equal(c.progressBar.color, '#FFD400');
+    assert.equal(c.audioFx.duckAmount, 0.6);
+    assert.equal(captionStyleSchema.safeParse({ font: 'Ubuntu Condensed' }).success, true);
+    assert.equal(captionStyleSchema.safeParse({ font: 'x;drop' }).success, false);
+    assert.equal(captionStyleSchema.safeParse({ font: null }).success, true);
+  });
+  test('peaksFromPcm takes the loudest sample per slice, scaled to the loudest slice', () => {
+    const buf = Buffer.alloc(16);
+    [0, 100, -200, 50, 0, 0, 400, -100].forEach((v, i) => buf.writeInt16LE(v, i * 2));
+    assert.deepEqual(peaksFromPcm(buf, 4), [0.25, 0.5, 0, 1]);
+    assert.deepEqual(peaksFromPcm(Buffer.alloc(0), 4), [0]);
+  });
+  test('a cover is one framed JPEG frame without audio', () => {
+    const args = buildRenderArgs({ input: 'in.mp4', output: 'c.jpg', start: 5, end: 5.1, layout: { ...band, bands: [{ ...band.bands[0], needsCrop: true, crop: { x: 100, y: 0, w: 720, h: 1280 } }] }, audioEnabled: false, hasAudio: false, still: true });
+    assert.ok(args.join(' ').includes('-frames:v 1 -q:v 2 -an'));
+    assert.ok(!args.includes('libx264'));
+  });
+  test('the editing proxy is 720p, 30 fps with a keyframe every second and the index first', () => {
+    const a = buildProxyArgs('in.mp4', 'out.mp4').join(' ');
+    assert.ok(a.includes('scale=-2:720:flags=bilinear,fps=30'));
+    assert.ok(a.includes('-g 30 -keyint_min 30 -sc_threshold 0'));
+    assert.ok(a.includes('-movflags +faststart'));
+  });
+  test('images are accepted as assets', () => {
+    assert.equal(assetExtension('logo.PNG'), '.png');
+    assert.equal(isImageExtension('.webp'), true);
+    assert.equal(isImageExtension('.mp4'), false);
+  });
+});

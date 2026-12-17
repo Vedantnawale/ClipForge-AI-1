@@ -26,7 +26,7 @@ export default function CaptionOverlay({ captions, current, style, layout, scale
   const pos = style.position === 'top' ? { top: '8%' } : style.position === 'center' ? { top: '50%', transform: 'translateY(-50%)' } : { bottom: '8%' };
   const bg = style.background ? 'rgba(0,0,0,0.5)' : 'transparent';
   const highlight = style.highlightColor || '#FFD400';
-  const base = { fontSize: fontPx, color: style.fontColor || '#FFFFFF', fontWeight: style.bold === false ? 400 : 700, lineHeight: 1.25, fontFamily: '"DejaVu Sans", Arial, sans-serif' };
+  const base = { fontSize: fontPx, color: style.fontColor || '#FFFFFF', fontWeight: style.bold === false ? 400 : 700, lineHeight: 1.25, fontFamily: `"${style.font || 'DejaVu Sans'}", "DejaVu Sans", Arial, sans-serif` };
   const T = (t) => (uppercase ? String(t).toUpperCase() : t);
 
   if (animation === 'none') {

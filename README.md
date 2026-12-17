@@ -185,6 +185,8 @@ See [`.env.example`](.env.example) for the full annotated list. Key ones:
 | `WORKER_EMBEDDED` | true | run workers inside the API process |
 | `HIGHLIGHT_LLM_PROVIDER` | `none` | `openai-compatible` enables re-ranking via any `/v1/chat/completions` endpoint (e.g. local Ollama) |
 | `CAPTION_FONT` | `DejaVu Sans` | font name passed to libass |
+| `CHROME_PATH` | *(google-chrome / chromium on PATH)* | browser that draws titles containing emoji, so the emoji export in colour; without one they export in a single colour |
+| `WHISPER_PRELOAD` (ai-service) | `true` | load the model in the background when the AI service starts; `false` = load on first transcription / `POST /warmup` |
 | `WHISPER_MODEL` (ai-service) | `medium` | tiny/base/small/medium/large-v3; `medium` keeps English words inside Hindi speech, `small` drops or garbles them |
 | `WHISPER_COMPUTE_TYPE` | `int8` | int8 is the memory-friendly CPU choice |
 | `WHISPER_CPU_THREADS` | 8 | lower to 4 on a 4-core machine |

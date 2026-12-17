@@ -5,11 +5,14 @@ import { useEffect, useRef } from 'react';
  * using the same crop/out rectangles FFmpeg will use. `videoRef` points at a
  * (hidden) video element that the parent controls.
  */
-export default function LayoutCanvas({ videoRef, layout, displayWidth, displayHeight, className = '' }) {
+export default function LayoutCanvas({ videoRef, layout, displayWidth, displayHeight, className = '', sourceWidth = 0 }) {
   const canvasRef = useRef(null);
   // The layout can change every frame (smart framing follows the people), so the draw loop reads it from a ref.
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
+  // crops are in the pixels of the ORIGINAL source; when a smaller editing copy is playing, they are scaled to its size
+  const sourceWidthRef = useRef(sourceWidth);
+  sourceWidthRef.current = sourceWidth;
   const size = layout ? `${layout.width}x${layout.height}` : '';
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -22,13 +25,15 @@ export default function LayoutCanvas({ videoRef, layout, displayWidth, displayHe
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       if (v && v.readyState >= 2 && layout) {
+        const k = sourceWidthRef.current > 0 && v.videoWidth > 0 ? v.videoWidth / sourceWidthRef.current : 1;
         for (const b of layout.bands) {
-          const { crop, out } = b;
+          const { out } = b;
+          const crop = k === 1 ? b.crop : { x: b.crop.x * k, y: b.crop.y * k, w: b.crop.w * k, h: b.crop.h * k };
           try {
             if (b.mode === 'fitblur' && b.scaled) {
               // Blurred, zoomed copy behind the whole frame (same look as FFmpeg's boxblur background).
-              const cover = Math.max(out.w / crop.w, out.h / crop.h);
-              const bw = crop.w * cover, bh = crop.h * cover;
+              const cover = Math.max(out.w / b.crop.w, out.h / b.crop.h);
+              const bw = b.crop.w * cover, bh = b.crop.h * cover;
               ctx.save();
               ctx.filter = 'blur(14px) brightness(0.8)';
               ctx.drawImage(v, crop.x, crop.y, crop.w, crop.h, out.x + (out.w - bw) / 2, out.y + (out.h - bh) / 2, bw, bh);

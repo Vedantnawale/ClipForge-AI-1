@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config/env.js';
 import { ProcessingError, CancelledError } from './errors.js';
@@ -130,6 +131,89 @@ export function parseSilences(stderr) {
     if (e && cur) { cur.end = Number(e[1]); out.push(cur); cur = null; }
   }
   return out;
+}
+
+/** Pauses inside [start, end] of a media file, as absolute timestamps of that file (reads only that range). */
+export async function detectSilencesIn(input, start, end, { noiseDb = -35, minDuration = 0.5 } = {}, opts = {}) {
+  const duration = end - start;
+  if (!(duration > 0)) return [];
+  const args = ['-hide_banner', '-nostdin', '-ss', start.toFixed(3), '-t', duration.toFixed(3), '-i', input, '-vn', '-af', `silencedetect=noise=${noiseDb}dB:d=${minDuration}`, '-f', 'null', '-'];
+  const { stderr } = await runProcess(config.FFMPEG_PATH, args, { ...opts, timeoutMs: 10 * 60_000 });
+  const r3 = (n) => Math.round(n * 1000) / 1000;
+  return parseSilences(stderr).map((s) => ({ start: r3(start + Math.max(0, s.start)), end: r3(Math.min(end, start + s.end)) })).filter((s) => s.end > s.start);
+}
+
+/** Average loudness (dB) of [start, end] of a file's audio, or null when it cannot be measured. */
+export async function meanVolume(input, start, end) {
+  const args = ['-hide_banner', '-nostdin', '-ss', start.toFixed(3), '-t', (end - start).toFixed(3), '-i', input, '-vn', '-af', 'volumedetect', '-f', 'null', '-'];
+  const { stderr } = await runProcess(config.FFMPEG_PATH, args, { timeoutMs: 10 * 60_000 });
+  const m = /mean_volume:\s*(-?[\d.]+) dB/.exec(stderr);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * The level under which a stretch counts as a pause, for a recording whose
+ * average loudness is `mean` dB: 14 dB below the average, so a room with a
+ * steady background hum still has findable pauses (a fixed -35 dB finds none
+ * there), kept between -60 and -20 dB.
+ */
+export const pauseThreshold = (mean) => (Number.isFinite(mean) ? Math.max(-60, Math.min(-20, Math.round(mean - 14))) : -35);
+
+/** Runs a process and resolves with its raw stdout (runProcess keeps text only). */
+function runBinary(bin, args, { timeoutMs = 120_000, maxBytes = 64 * 1048576 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const chunks = [];
+    let size = 0, stderr = '', done = false;
+    const end = (fn, v) => { if (done) return; done = true; clearTimeout(timer); fn(v); };
+    const timer = setTimeout(() => { child.kill('SIGKILL'); end(reject, new ProcessingError('The process took too long', { code: 'TIMEOUT' })); }, timeoutMs);
+    child.stdout.on('data', (d) => { size += d.length; if (size > maxBytes) { child.kill('SIGKILL'); end(reject, new ProcessingError('Too much output', { code: 'OUTPUT_TOO_LARGE' })); } else chunks.push(d); });
+    child.stderr.on('data', (d) => { if (stderr.length < MAX_STDERR) stderr += d.toString(); });
+    child.on('error', (err) => end(reject, new ProcessingError(`Could not start ${path.basename(bin)}: ${err.message}`, { code: 'SPAWN_FAILED' })));
+    child.on('close', (code) => (code === 0 ? end(resolve, Buffer.concat(chunks)) : end(reject, new ProcessingError(`${path.basename(bin)} failed: ${stderr.trim().split('\n').pop() || `exit ${code}`}`, { code: 'PROCESS_FAILED' }))));
+  });
+}
+
+/** Loudest sample of each of `buckets` equal slices of a decoded PCM buffer (signed 16-bit mono), scaled so the loudest slice is 1. */
+export function peaksFromPcm(buf, buckets) {
+  const samples = Math.floor(buf.length / 2);
+  const n = Math.max(1, Math.min(buckets, samples || 1));
+  const peaks = new Array(n).fill(0);
+  for (let i = 0; i < samples; i += 1) {
+    const v = Math.abs(buf.readInt16LE(i * 2));
+    const b = Math.min(n - 1, Math.floor((i / samples) * n));
+    if (v > peaks[b]) peaks[b] = v;
+  }
+  const top = Math.max(1, ...peaks);
+  return peaks.map((p) => Math.round((p / top) * 100) / 100);
+}
+
+/** Waveform of [start, start + duration] of a file's audio: `buckets` values 0..1 (4 kHz mono is plenty for a drawing). */
+export async function audioPeaks(input, { start = 0, duration, buckets = 600 } = {}) {
+  const args = ['-hide_banner', '-nostdin', '-loglevel', 'error'];
+  if (start > 0) args.push('-ss', start.toFixed(3));
+  if (duration > 0) args.push('-t', duration.toFixed(3));
+  args.push('-i', input, '-vn', '-ac', '1', '-ar', '4000', '-f', 's16le', 'pipe:1');
+  return peaksFromPcm(await runBinary(config.FFMPEG_PATH, args, { timeoutMs: 5 * 60_000 }), Math.max(10, Math.min(4000, Math.round(buckets))));
+}
+
+/** Width and height of a still image (png, jpg, webp), or a ProcessingError when the file is not a picture. */
+export async function probeImage(filePath) {
+  const { stdout } = await runProcess(config.FFPROBE_PATH, ['-v', 'error', '-print_format', 'json', '-show_streams', filePath], { timeoutMs: 30_000 });
+  let json;
+  try { json = JSON.parse(stdout); } catch { json = {}; }
+  const v = (json.streams || []).find((s) => s.codec_type === 'video' && s.width > 0 && s.height > 0);
+  if (!v) throw new ProcessingError('The file is not a readable image', { code: 'BAD_IMAGE' });
+  return { width: v.width, height: v.height };
+}
+
+/**
+ * A light copy of a source video for the editor only: 720p, 30 fps and a
+ * keyframe every second, so the browser opens it and seeks in it quickly.
+ * Same timestamps and aspect ratio as the original; exports never use it.
+ */
+export function buildProxyArgs(input, output, { height = 720 } = {}) {
+  return ['-hide_banner', '-nostdin', '-y', '-i', input, '-map', '0:v:0', '-map', '0:a:0?', '-vf', `scale=-2:${height}:flags=bilinear,fps=30`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-g', '30', '-keyint_min', '30', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-movflags', '+faststart', '-threads', String(Math.max(2, config.FFMPEG_THREADS || 0)), '-map_metadata', '-1', '-progress', 'pipe:1', '-loglevel', 'error', output];
 }
 
 export async function detectSilences(audioPath, { noiseDb = -35, minDuration = 0.6 } = {}, opts = {}) {
@@ -321,7 +405,7 @@ export function encodingArgs({ format = 'mp4', fast = false, preset = 'veryfast'
  *              change at every camera cut without touching the audio.
  * `assPath` is optional.
  */
-export function buildRenderArgs({ input, output, start, end, frame, layout, segments, assPath, audioEnabled = true, volume = 1, format = 'mp4', hasAudio = true, preset = 'veryfast', crf = 23, fast = false }) {
+export function buildRenderArgs({ input, output, start, end, frame, layout, segments, assPath, audioEnabled = true, volume = 1, format = 'mp4', hasAudio = true, preset = 'veryfast', crf = 23, fast = false, still = false }) {
   if (!(end > start)) throw new ProcessingError('Invalid clip range', { code: 'BAD_RANGE' });
   const duration = end - start;
   const segs = (segments || []).filter((s) => s?.layout?.bands?.length && s.end > s.start);
@@ -346,9 +430,11 @@ export function buildRenderArgs({ input, output, start, end, frame, layout, segm
     const parts = single ? layoutChain(only, '[0:v]', '[v]', '') : framedChain('[0:v]', '[v]', '', { segments: segs, duration });
     parts.push(`[v]${post.join(',')}[vout]`);
     args.push('-filter_complex', parts.join(';'), '-map', '[vout]');
-    if (audioEnabled && hasAudio) args.push('-map', '0:a:0');
+    if (audioEnabled && hasAudio && !still) args.push('-map', '0:a:0');
   }
-  args.push(...encodingArgs({ format, fast, preset, crf, audio: audioEnabled && hasAudio, volume }));
+  // `still`: one framed picture (a cover image) instead of a video
+  if (still) args.push('-frames:v', '1', '-q:v', '2', '-an');
+  else args.push(...encodingArgs({ format, fast, preset, crf, audio: audioEnabled && hasAudio, volume }));
   args.push('-map_metadata', '-1', '-progress', 'pipe:1', '-loglevel', 'error', output);
   return args;
 }
@@ -361,6 +447,32 @@ export async function renderClip(params, { onProgress, cancelToken } = {}) {
     timeoutMs: 60 * 60_000,
     onProgress: onProgress ? (t) => onProgress(Math.max(0, Math.min(1, t / duration))) : undefined,
   });
+}
+
+/** Arguments that repack an MP4's first video stream and its audio, untouched, with the index at the front (plays and seeks at once in a browser). */
+export function buildRepackArgs(input, output) {
+  return ['-hide_banner', '-nostdin', '-y', '-i', input, '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', '-movflags', '+faststart', '-map_metadata', '0', '-loglevel', 'error', output];
+}
+
+/**
+ * Repacks `filePath` in place for browser playback (no re-encode: same
+ * frames, same timestamps). The original is only replaced when the copy
+ * probes with the same length; on any failure the file is left as it was.
+ * Returns true when the file was replaced.
+ */
+export async function repackForWeb(filePath) {
+  const tmp = `${filePath}.repack.mp4`;
+  try {
+    const before = await probeMedia(filePath);
+    await runProcess(config.FFMPEG_PATH, buildRepackArgs(filePath, tmp), { timeoutMs: 30 * 60_000 });
+    const after = await probeMedia(tmp);
+    if (!after.hasVideo || after.hasAudio !== before.hasAudio || Math.abs(after.duration - before.duration) > 1) throw new ProcessingError('Repacked file does not match the original', { code: 'REPACK_MISMATCH' });
+    await fsp.rename(tmp, filePath);
+    return true;
+  } catch (err) {
+    await fsp.unlink(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 export async function makeThumbnail(input, output, atSeconds, width = 480) {

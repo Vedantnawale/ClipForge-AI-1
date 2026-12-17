@@ -1,6 +1,7 @@
+import fsp from 'node:fs/promises';
 import { Router } from 'express';
 import { z } from 'zod';
-import { Project, Export, Composition } from '../models/index.js';
+import { Project, Export, Composition, Clip } from '../models/index.js';
 import { asyncHandler, badRequest, notFound } from '../lib/errors.js';
 import { validate, editorSettingsSchema, captionSegmentSchema, framingSchema } from '../lib/validate.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -11,6 +12,9 @@ import { loadOwnedClip, startPreviewRender } from '../services/projectService.js
 import { createExport } from '../services/exportService.js';
 import { syncClipComposition, deleteClipTimeline, compositionSummary, isExtended, migrateLegacyTracks, extendedClipComposition, createCompositionExport } from '../services/compositionService.js';
 import { ensureFraming } from '../services/framingService.js';
+import { config } from '../config/env.js';
+import { runProcess, buildRenderArgs, detectSilencesIn, audioPeaks, meanVolume, pauseThreshold } from '../lib/ffmpeg.js';
+import { renderPlan } from '../lib/layout.js';
 import { buildSrt } from '../lib/captions.js';
 import { completeRegions, LAYOUTS } from '../lib/layout.js';
 import { resolveDisplay, applyDisplay, clipForDisplay } from '../lib/display.js';
@@ -160,6 +164,90 @@ router.post('/:clipId/export', processingLimiter, validate(exportSchema), asyncH
   }
   const exp = await createExport(clip, req.body);
   res.status(202).json({ export: exp.toPublic() });
+}));
+
+/**
+ * Pauses in the clip's speech, for "cut the pauses": `silences` are ranges of
+ * the SOURCE video (absolute seconds) inside the clip (or inside the range
+ * given, e.g. an unsaved trim) that are quieter than `noiseDb` (by default 14 dB under the clip's own average loudness) for at least
+ * `minDuration` seconds. Nothing is changed; the editor decides what to cut.
+ */
+const silenceSchema = z.object({ start: z.number().min(0).optional(), end: z.number().min(0).optional(), minDuration: z.number().min(0.2).max(5).default(0.6), noiseDb: z.number().min(-70).max(-10).optional() });
+router.post('/:clipId/silences', processingLimiter, validate(silenceSchema), asyncHandler(async (req, res) => {
+  const clip = await loadOwnedClip(req.user._id, req.params.clipId);
+  const project = await Project.findById(clip.project);
+  if (!project?.source?.storageKey) throw notFound('Project source not found');
+  if (!project.source.hasAudio) return res.json({ silences: [] });
+  let range;
+  try { range = validateRange(req.body.start ?? clip.start, req.body.end ?? clip.end, project.source.duration, { minDuration: 1, maxDuration: 600 }); } catch (e) { throw badRequest(e.message); }
+  const file = storage.resolve(project.source.storageKey);
+  // without a level from the caller, "quiet" is judged against this clip's own loudness (see pauseThreshold)
+  const noiseDb = req.body.noiseDb ?? pauseThreshold(await meanVolume(file, range.start, range.end).catch(() => null));
+  const silences = await detectSilencesIn(file, range.start, range.end, { noiseDb, minDuration: req.body.minDuration });
+  res.json({ silences, noiseDb, start: range.start, end: range.end });
+}));
+
+/** Waveform of the clip's own audio for the timeline: `peaks` are 0..1 from `start` to `end` (source seconds; default the clip's range). */
+const waveQuery = z.object({ start: z.coerce.number().min(0).optional(), end: z.coerce.number().min(0).optional() });
+const waves = new Map();
+router.get('/:clipId/waveform', validate(waveQuery, 'query'), asyncHandler(async (req, res) => {
+  const clip = await loadOwnedClip(req.user._id, req.params.clipId);
+  const project = await Project.findById(clip.project);
+  if (!project?.source?.storageKey) throw notFound('Project source not found');
+  let range;
+  try { range = validateRange(req.query.start ?? clip.start, req.query.end ?? clip.end, project.source.duration, { minDuration: 1, maxDuration: 600 }); } catch (e) { throw badRequest(e.message); }
+  if (!project.source.hasAudio) return res.json({ peaks: [], start: range.start, end: range.end });
+  const buckets = Math.max(100, Math.min(3000, Math.round((range.end - range.start) * 25)));
+  const key = `${project._id}:${project.source.storageKey}:${range.start}:${range.end}:${buckets}`;
+  if (!waves.has(key)) {
+    if (waves.size > 60) waves.delete(waves.keys().next().value);
+    waves.set(key, await audioPeaks(storage.resolve(project.source.storageKey), { start: range.start, duration: range.end - range.start, buckets }));
+  }
+  res.json({ peaks: waves.get(key), start: range.start, end: range.end });
+}));
+
+/** One framed picture of the clip (a cover / thumbnail to upload with the video): the saved layout at source time `t`, at the clip's export size, as a JPEG download. */
+const coverQuery = z.object({ t: z.coerce.number().min(0).optional() });
+router.get('/:clipId/cover', validate(coverQuery, 'query'), asyncHandler(async (req, res) => {
+  const clip = await loadOwnedClip(req.user._id, req.params.clipId);
+  const project = await Project.findById(clip.project);
+  if (!project?.source?.storageKey) throw notFound('Project source not found');
+  const t = Math.max(clip.start, Math.min(req.query.t ?? clip.start, clip.end - 0.1, project.source.duration - 0.1));
+  const e = clip.editor;
+  const framing = clip.framing?.toObject ? clip.framing.toObject() : (clip.framing || { layout: 'fill', regions: [], segments: [] });
+  const { layout, segments } = renderPlan(project.source, framing, { start: t, end: t + 0.1, aspectRatio: e.aspectRatio, focusX: e.focusX, focusY: e.focusY, resolution: e.resolution === '480p' ? '720p' : e.resolution });
+  const out = storage.tmpPath('.jpg');
+  try {
+    await runProcess(config.FFMPEG_PATH, buildRenderArgs({ input: storage.resolve(project.source.storageKey), output: out, start: t, end: t + 0.1, layout, segments, audioEnabled: false, hasAudio: false, still: true }), { timeoutMs: 60_000 });
+    const name = `${(clip.title || 'clip').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'clip'}-cover.jpg`;
+    await new Promise((resolve, reject) => res.download(out, name, (err) => (err ? reject(err) : resolve())));
+  } finally {
+    await fsp.unlink(out).catch(() => {});
+  }
+}));
+
+/** A second copy of the clip with everything on it (captions, look, framing, overlays, music…), e.g. to make another shape of the same clip. */
+router.post('/:clipId/duplicate', asyncHandler(async (req, res) => {
+  const clip = await loadOwnedClip(req.user._id, req.params.clipId);
+  const project = await Project.findById(clip.project);
+  if (!project?.source) throw notFound('Project source not found');
+  const rest = clip.toObject();
+  for (const k of ['_id', '__v', 'createdAt', 'updatedAt', 'preview']) delete rest[k];
+  const last = await Clip.findOne({ project: clip.project }).sort({ index: -1 }).select('index');
+  const copy = await Clip.create({ ...rest, title: `${clip.title} (copy)`.slice(0, 140), index: (last?.index ?? 0) + 1, origin: 'manual', preview: { status: 'none' } });
+  const comp = await Composition.findOne({ clip: clip._id });
+  if (comp) {
+    const c = comp.toObject();
+    await Composition.create({
+      owner: c.owner, project: c.project, clip: copy._id, title: copy.title, aspectRatio: c.aspectRatio, resolution: c.resolution, format: c.format, captionsEnabled: c.captionsEnabled, captionStyle: c.captionStyle,
+      video: c.video.map((v) => (v.kind === 'clip' && String(v.clip) === clip._id.toString() ? { ...v, clip: copy._id, label: copy.title } : v)),
+      transitions: c.transitions, fadeIn: c.fadeIn, fadeOut: c.fadeOut, progressBar: c.progressBar, audioFx: c.audioFx,
+    });
+  }
+  await Project.updateOne({ _id: clip.project }, { $inc: { clipCount: 1 } });
+  await startPreviewRender(project, [copy._id.toString()]);
+  publishEvent(req.user._id, 'clips:changed', { projectId: clip.project.toString() });
+  res.status(201).json({ clip: clipForDisplay(copy, project) });
 }));
 
 router.get('/:clipId/exports', asyncHandler(async (req, res) => {

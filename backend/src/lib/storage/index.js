@@ -17,6 +17,7 @@ export const keys = {
   source: (projectId, ext) => `sources/${projectId}/source${ext}`,
   projectDir: (projectId) => `sources/${projectId}`,
   thumb: (projectId) => `sources/${projectId}/thumb.jpg`,
+  proxy: (projectId) => `sources/${projectId}/proxy.mp4`,
   audio: (projectId) => `tmp/${projectId}-audio.wav`,
   preview: (projectId, clipId) => `previews/${projectId}/${clipId}.mp4`,
   previewDir: (projectId) => `previews/${projectId}`,

@@ -27,6 +27,7 @@ const captionStyleSchema = new mongoose.Schema(
     highlightColor: { type: String, default: DEFAULT_CAPTION_STYLE.highlightColor },
     uppercase: { type: Boolean },
     maxWordsPerLine: { type: Number, default: DEFAULT_CAPTION_STYLE.maxWordsPerLine },
+    font: { type: String },
   },
   { _id: false },
 );

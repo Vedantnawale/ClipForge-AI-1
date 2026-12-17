@@ -5,7 +5,8 @@ Endpoints
   POST /transcribe                  start a background transcription job
   GET  /transcribe/{job_id}         poll progress / fetch result
   POST /transcribe/{job_id}/cancel  request cancellation
-  POST /warmup                      load the model ahead of time (downloads on first run)
+  POST /warmup                      load the model ahead of time (downloads on first run);
+                                    also runs automatically at startup unless WHISPER_PRELOAD=false
   POST /detect-faces                sample frames of a video range and return face regions (OpenCV, sync)
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ import logging
 import os
 import threading
 from pathlib import Path
+from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException
@@ -27,7 +29,27 @@ from .transcriber import LANGUAGE_MODES, ModelLoadError, get_model, model_info
 logging.basicConfig(level=os.getenv("AI_LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("clipforge.ai.api")
 
-app = FastAPI(title="ClipForge AI service", version="0.1.0")
+
+def _start_model_load() -> None:
+    """Loads the model on a daemon thread; errors are recorded in model_info() and shown by /health."""
+    def _load() -> None:
+        try:
+            get_model()
+        except ModelLoadError:
+            pass
+
+    threading.Thread(target=_load, name="whisper-preload", daemon=True).start()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if settings.preload:
+        log.info("Preloading Whisper model '%s' in the background (WHISPER_PRELOAD=false to disable)", settings.model_size)
+        _start_model_load()
+    yield
+
+
+app = FastAPI(title="ClipForge AI service", version="0.1.0", lifespan=lifespan)
 
 
 class TranscribeRequest(BaseModel):
@@ -87,13 +109,7 @@ def health() -> dict:
 @app.post("/warmup")
 def warmup() -> dict:
     """Loads the model in the background so the first transcription is faster."""
-    def _load() -> None:
-        try:
-            get_model()
-        except ModelLoadError:
-            pass
-
-    threading.Thread(target=_load, daemon=True).start()
+    _start_model_load()
     return {"started": True, **model_info()}
 
 

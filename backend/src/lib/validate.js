@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { z } from 'zod';
 import { badRequest } from './errors.js';
 import { CAPTION_ANIMATIONS, DEFAULT_CAPTION_STYLE } from './captions.js';
-import { TRANSITION_TYPES, MIN_TRANSITION, MAX_TRANSITION } from './timeline.js';
+import { TRANSITION_TYPES, MIN_TRANSITION, MAX_TRANSITION, OVERLAY_EFFECTS, MAX_OVERLAY_EFFECT } from './timeline.js';
 
 /** Express middleware: validates req[source] with a zod schema and replaces it with parsed data. */
 export const validate = (schema, source = 'body') => (req, _res, next) => {
@@ -31,6 +31,7 @@ export const LAYOUT_CHOICES = ['auto', ...LAYOUTS];
 export { CAPTION_ANIMATIONS };
 
 const hexColour = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+const fontName = z.string().trim().min(1).max(60).regex(/^[\p{L}\p{N} _-]+$/u, 'Invalid font name');
 
 export const processingSettingsBase = z.object({
   languageMode: z.enum(LANGUAGE_MODES).default('auto'),
@@ -63,6 +64,8 @@ export const captionStyleSchema = z.object({
   highlightColor: hexColour.default(DEFAULT_CAPTION_STYLE.highlightColor),
   uppercase: z.boolean().optional(),
   maxWordsPerLine: z.number().int().min(1).max(8).default(DEFAULT_CAPTION_STYLE.maxWordsPerLine),
+  /** Font family installed on the server (GET /meta/fonts lists them); the server default when left out. */
+  font: fontName.nullable().optional(),
 });
 
 export const editorSettingsSchema = z.object({
@@ -132,8 +135,63 @@ export const clipOverlaySchema = z.object({
   volume: z.number().min(0).max(3).default(1),
   muted: z.boolean().default(true),
   hideCaptions: z.boolean().default(false),
+  /** How the overlay appears / disappears (see OVERLAY_EFFECTS) and for how many seconds. */
+  inEffect: z.enum(OVERLAY_EFFECTS).default('none'),
+  inDuration: z.number().min(0).max(MAX_OVERLAY_EFFECT).default(0.5),
+  outEffect: z.enum(OVERLAY_EFFECTS).default('none'),
+  outDuration: z.number().min(0).max(MAX_OVERLAY_EFFECT).default(0.5),
   label: z.string().max(140).optional(),
 }).refine(range, { message: 'out must be after in' });
+
+/** A title / text shown on a video item: `at` is the offset from the item's start, `out - in` how long it shows, `x` / `y` its centre (fractions of the frame), `size` the font size as a fraction of the frame height. */
+export const clipTextSchema = z.object({
+  id: itemId,
+  text: z.string().min(1).max(300),
+  at: z.number().min(0).default(0),
+  in: z.number().min(0).default(0),
+  out: z.number().min(0),
+  x: z.number().min(0).max(1).default(0.5),
+  y: z.number().min(0).max(1).default(0.2),
+  size: z.number().min(0.01).max(0.4).default(0.06),
+  color: hexColour.default('#FFFFFF'),
+  background: z.boolean().default(true),
+  bgColor: hexColour.default('#000000'),
+  bold: z.boolean().default(true),
+  font: fontName.nullable().optional(),
+  inEffect: z.enum(OVERLAY_EFFECTS).default('none'),
+  inDuration: z.number().min(0).max(MAX_OVERLAY_EFFECT).default(0.5),
+  outEffect: z.enum(OVERLAY_EFFECTS).default('none'),
+  outDuration: z.number().min(0).max(MAX_OVERLAY_EFFECT).default(0.5),
+}).refine(range, { message: 'out must be after in' });
+
+/** A punch-in zoom on a video item: the picture eases in by `amount` (0.15 = 15% closer) and back out. */
+export const clipZoomSchema = z.object({
+  id: itemId,
+  at: z.number().min(0).default(0),
+  in: z.number().min(0).default(0),
+  out: z.number().min(0),
+  amount: z.number().min(0.02).max(1).default(0.15),
+}).refine(range, { message: 'out must be after in' });
+
+/** A range removed from a video item (a pause that was cut out), in the seconds of the item's own file. */
+export const cutSchema = z.object({ start: z.number().min(0), end: z.number().min(0) }).refine((c) => c.end > c.start, { message: 'A cut must end after it starts' });
+
+export const progressBarSchema = z.object({
+  enabled: z.boolean().default(false),
+  color: hexColour.default('#FFD400'),
+  position: z.enum(['top', 'bottom']).default('bottom'),
+  height: z.number().min(0.004).max(0.05).default(0.012),
+});
+
+export const audioFxSchema = z.object({
+  /** Music turns itself down while someone speaks. */
+  ducking: z.boolean().default(false),
+  duckAmount: z.number().min(0).max(1).default(0.6),
+  /** Even loudness (-14 LUFS) on the finished audio. */
+  normalize: z.boolean().default(false),
+  /** Hiss / hum reduction on the spoken audio. */
+  denoise: z.boolean().default(false),
+});
 
 /** Music / sound effect attached to a video item. */
 export const clipAudioSchema = z.object({
@@ -164,6 +222,9 @@ export const videoItemSchema = z.object({
   overlays: z.array(clipOverlaySchema).max(20).default([]),
   music: z.array(clipAudioSchema).max(20).default([]),
   sfx: z.array(clipAudioSchema).max(50).default([]),
+  texts: z.array(clipTextSchema).max(30).default([]),
+  zooms: z.array(clipZoomSchema).max(80).default([]),
+  cuts: z.array(cutSchema).max(300).default([]),
 }).refine(range, { message: 'out must be after in' });
 
 /** Legacy separate-track overlay (still accepted; moved onto a video item on the next load). */
@@ -219,4 +280,6 @@ export const compositionSchema = z.object({
   transitions: z.array(transitionSchema).max(200),
   fadeIn: z.number().min(0).max(10),
   fadeOut: z.number().min(0).max(10),
+  progressBar: progressBarSchema,
+  audioFx: audioFxSchema,
 });

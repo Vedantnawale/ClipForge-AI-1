@@ -15,12 +15,123 @@ export const TRANSITION_INFO = {
   wipe: { label: 'Wipe', description: 'A straight edge reveals the next shot.' },
   blur: { label: 'Blur', description: 'Blurs through to the next shot.' },
 };
+/**
+ * How a picture-in-picture overlay can appear and disappear (mirror of the
+ * backend's OVERLAY_EFFECTS): fade, zoom, or a slide from / to one side.
+ */
+export const OVERLAY_EFFECTS = ['none', 'fade', 'zoom', 'left', 'right', 'top', 'bottom'];
+export const MAX_OVERLAY_EFFECT = 5;
+export const OVERLAY_ZOOM_FROM = 0.3;
+export const OVERLAY_EFFECT_LABEL = {
+  in: { none: 'None', fade: 'Fade in', zoom: 'Zoom in', left: 'From left', right: 'From right', top: 'From top', bottom: 'From bottom' },
+  out: { none: 'None', fade: 'Fade out', zoom: 'Zoom out', left: 'To left', right: 'To right', top: 'To top', bottom: 'To bottom' },
+};
+
+/** Punch-in zoom (mirror of the backend): ease time and the point of the frame it zooms towards. */
+export const ZOOM_RAMP = 0.25;
+export const ZOOM_ORIGIN = { x: 0.5, y: 0.4 };
+export const MIN_KEEP = 0.08;
+
 export const MIN_TRANSITION = 0.2;
 export const MAX_TRANSITION = 3;
 
 const r3 = (n) => Math.round(n * 1000) / 1000;
 export const itemDuration = (item) => Math.max(0, (item.out ?? 0) - (item.in ?? 0));
 export const newId = () => Math.random().toString(36).slice(2, 10);
+
+/**
+ * Mirror of the backend: the parts of a video item that stay once its `cuts`
+ * (cut-out pauses, in the seconds of the item's own file) are removed.
+ */
+export function keepRanges(item) {
+  const a = item.in ?? 0, b = item.out ?? 0;
+  const cuts = (item.cuts || []).map((c) => [Math.max(a, Number(c.start) || 0), Math.min(b, Number(c.end) || 0)]).filter(([s, e]) => e - s > 0.02).sort((x, y) => x[0] - y[0]);
+  const out = [];
+  let cur = a;
+  for (const [s, e] of cuts) {
+    if (s - cur > MIN_KEEP) out.push({ in: r3(cur), out: r3(s) });
+    cur = Math.max(cur, e);
+  }
+  if (b - cur > MIN_KEEP) out.push({ in: r3(cur), out: r3(b) });
+  return out.length ? out : [{ in: a, out: b }];
+}
+export const keptDuration = (item) => r3(keepRanges(item).reduce((n, r) => n + (r.out - r.in), 0));
+/** A time counted from the item's start with the pauses still in → the time in the finished video. */
+export function cutTime(item, t) {
+  const abs = (item.in ?? 0) + Math.max(0, t);
+  let acc = 0;
+  for (const r of keepRanges(item)) {
+    if (abs >= r.out) acc += r.out - r.in;
+    else { acc += Math.max(0, abs - r.in); break; }
+  }
+  return r3(acc);
+}
+/** The cut (in file seconds) that covers file time `abs`, or null: playback jumps over it. */
+export function cutAt(item, abs) {
+  const ranges = keepRanges(item);
+  if (ranges.some((r) => abs >= r.in && abs < r.out)) return null;
+  const next = ranges.find((r) => r.in > abs);
+  return { end: next ? next.in : item.out, last: !next };
+}
+/** Adds removed ranges to an item's cuts, merged and sorted (file seconds). */
+export function mergeCuts(cuts, more) {
+  const all = [...(cuts || []), ...(more || [])].filter((c) => c.end - c.start > 0.02).sort((x, y) => x.start - y.start);
+  const out = [];
+  for (const c of all) {
+    const last = out[out.length - 1];
+    if (last && c.start <= last.end + 0.02) last.end = r3(Math.max(last.end, c.end));
+    else out.push({ start: r3(c.start), end: r3(c.end) });
+  }
+  return out;
+}
+
+/**
+ * Stretches where nobody speaks, from the captions' word timings: the gaps of
+ * at least `minGap` seconds between one spoken word and the next, inside
+ * [start, end] (source seconds). A caption without word timings counts as
+ * speech from its start to its end. The silence before the first word and
+ * after the last one is left alone.
+ */
+export function speechGaps(captions, start, end, minGap = 0.6) {
+  const spoken = (captions || []).flatMap((c) => (c.words?.length ? c.words : [c])).filter((w) => w.end > start && w.start < end && w.end > w.start).sort((a, b) => a.start - b.start);
+  const out = [];
+  let last = null;
+  for (const w of spoken) {
+    if (last !== null && w.start - last >= minGap) out.push({ start: r3(last), end: r3(w.start) });
+    last = last === null ? w.end : Math.max(last, w.end);
+  }
+  return out;
+}
+
+/** How far the picture is zoomed in at `t` seconds from the clip's start (1 = not at all); same maths as the export. */
+export function zoomAt(zooms, t, clipDur) {
+  let z = 1;
+  const clamp01 = (n) => Math.max(0, Math.min(1, n));
+  for (const q of zooms || []) {
+    const s = q.at || 0, d = Math.min(itemDuration(q), (clipDur ?? Infinity) - s);
+    if (!(d > 0.1)) continue;
+    const ramp = Math.min(ZOOM_RAMP, d / 2);
+    z += Math.min(1, q.amount ?? 0.15) * clamp01((t - s) / ramp) * clamp01((s + d - t) / ramp);
+  }
+  return z;
+}
+
+/** A title's appear / disappear state `t` seconds after it started: like an overlay, but a slide travels one whole frame. */
+export function textEffectAt(x, t, dur) {
+  const { enter, exit } = overlayEffects(x, dur);
+  const clamp01 = (n) => Math.max(0, Math.min(1, n));
+  const pin = enter.duration ? clamp01(t / enter.duration) : 1;
+  const pout = exit.duration ? clamp01((t - (dur - exit.duration)) / exit.duration) : 0;
+  const off = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] };
+  let opacity = 1, scale = 1, dx = 0, dy = 0;
+  if (enter.type === 'fade') opacity *= pin;
+  if (exit.type === 'fade') opacity *= 1 - pout;
+  if (enter.type === 'zoom') scale *= OVERLAY_ZOOM_FROM + (1 - OVERLAY_ZOOM_FROM) * pin;
+  if (exit.type === 'zoom') scale *= 1 - (1 - OVERLAY_ZOOM_FROM) * pout;
+  if (off[enter.type]) { dx += off[enter.type][0] * (1 - pin); dy += off[enter.type][1] * (1 - pin); }
+  if (off[exit.type]) { dx += off[exit.type][0] * pout; dy += off[exit.type][1] * pout; }
+  return { opacity, scale, dx, dy };
+}
 
 export function transitionAfter(transitions, id) {
   return (transitions || []).find((t) => t.afterItemId === id && TRANSITION_TYPES.includes(t.type)) || null;
@@ -64,10 +175,12 @@ export function videoItemAt(comp, t) {
 
 /** The three kinds of things a video item carries, with the field each lives in. */
 export const ATTACHMENT_KINDS = ['overlay', 'music', 'sfx'];
-export const ATTACHMENT_FIELD = { overlay: 'overlays', music: 'music', sfx: 'sfx' };
-export const ATTACHMENT_LABEL = { overlay: 'Overlay', music: 'Music', sfx: 'Sound effect' };
+export const ATTACHMENT_FIELD = { overlay: 'overlays', music: 'music', sfx: 'sfx', text: 'texts', zoom: 'zooms' };
+export const ATTACHMENT_LABEL = { overlay: 'Overlay', music: 'Music', sfx: 'Sound effect', text: 'Title', zoom: 'Zoom' };
+/** Everything that gets a row on a clip's own timeline: the three file-based kinds plus titles and punch-in zooms. */
+export const CLIP_ROW_KINDS = ['overlay', 'text', 'zoom', 'music', 'sfx'];
 export const attachmentsOf = (item, kind) => item?.[ATTACHMENT_FIELD[kind]] || [];
-export const withAttachments = (item) => ({ ...item, overlays: item.overlays || [], music: item.music || [], sfx: item.sfx || [] });
+export const withAttachments = (item) => ({ ...item, overlays: item.overlays || [], music: item.music || [], sfx: item.sfx || [], texts: item.texts || [], zooms: item.zooms || [], cuts: item.cuts || [] });
 
 /**
  * Mirror of the backend: per-clip overlays / music / sfx (`at` = offset from
@@ -90,6 +203,39 @@ export function placeAttachments(video, positions) {
     for (const s of v.sfx || []) { const q = place(s); if (q) audio.push({ ...q, track: 'sfx' }); }
   });
   return { overlays, audio };
+}
+
+/** An overlay's appear / disappear effects with their lengths, never longer than half the overlay each (same rule as the backend). */
+export function overlayEffects(o, dur) {
+  const pick = (type, d) => {
+    const t = OVERLAY_EFFECTS.includes(type) ? type : 'none';
+    const len = Math.max(0, Math.min(Number(d) || 0, MAX_OVERLAY_EFFECT, dur / 2));
+    return t === 'none' || len < 0.05 ? { type: 'none', duration: 0 } : { type: t, duration: len };
+  };
+  return { enter: pick(o.inEffect, o.inDuration ?? 0.5), exit: pick(o.outEffect, o.outDuration ?? 0.5) };
+}
+
+/**
+ * Where an overlay is in its appear / disappear effects `t` seconds after it
+ * started, for a shown length of `dur`: `opacity` and `scale` multipliers and
+ * `dx` / `dy` offsets in fractions of the frame. Same maths as the FFmpeg
+ * expressions in backend/src/lib/timeline.js, so the preview matches the export.
+ */
+export function overlayEffectAt(o, t, dur) {
+  const { enter, exit } = overlayEffects(o, dur);
+  const clamp01 = (n) => Math.max(0, Math.min(1, n));
+  const pin = enter.duration ? clamp01(t / enter.duration) : 1;
+  const pout = exit.duration ? clamp01((t - (dur - exit.duration)) / exit.duration) : 0;
+  const b = o.box || { x: 0, y: 0, w: 1, h: 1 };
+  const off = { left: [-(b.x + b.w), 0], right: [1 - b.x, 0], top: [0, -(b.y + b.h)], bottom: [0, 1 - b.y] };
+  let opacity = 1, scale = 1, dx = 0, dy = 0;
+  if (enter.type === 'fade') opacity *= pin;
+  if (exit.type === 'fade') opacity *= 1 - pout;
+  if (enter.type === 'zoom') scale *= OVERLAY_ZOOM_FROM + (1 - OVERLAY_ZOOM_FROM) * pin;
+  if (exit.type === 'zoom') scale *= 1 - (1 - OVERLAY_ZOOM_FROM) * pout;
+  if (off[enter.type]) { dx += off[enter.type][0] * (1 - pin); dy += off[enter.type][1] * (1 - pin); }
+  if (off[exit.type]) { dx += off[exit.type][0] * pout; dy += off[exit.type][1] * pout; }
+  return { opacity, scale, dx, dy };
 }
 
 /** Number of overlays and audio items (music + sfx) across all video items. */
@@ -139,9 +285,10 @@ export function splitVideoItem(comp, id, at) {
     }
     return [first.filter((x) => itemDuration(x) > 0.05), second];
   };
-  const [o1, o2] = divide(item.overlays), [m1, m2] = divide(item.music), [s1, s2] = divide(item.sfx);
-  const first = { ...item, out: r3(item.in + offset), overlays: o1, music: m1, sfx: s1 };
-  const second = { ...item, id: newId(), in: r3(item.in + offset), overlays: o2, music: m2, sfx: s2 };
+  const [o1, o2] = divide(item.overlays), [m1, m2] = divide(item.music), [s1, s2] = divide(item.sfx), [t1, t2] = divide(item.texts), [z1, z2] = divide(item.zooms);
+  // cut-out pauses are stored in file seconds, so each half simply keeps the ones inside its own range
+  const first = { ...item, out: r3(item.in + offset), overlays: o1, music: m1, sfx: s1, texts: t1, zooms: z1 };
+  const second = { ...item, id: newId(), in: r3(item.in + offset), overlays: o2, music: m2, sfx: s2, texts: t2, zooms: z2 };
   const video = [...comp.video.slice(0, i), first, second, ...comp.video.slice(i + 1)];
   const transitions = comp.transitions.map((t) => (t.afterItemId === id ? { ...t, afterItemId: second.id } : t));
   return { ...comp, video, transitions };
@@ -154,8 +301,10 @@ export function splitAttachment(items, id, atInClip) {
   const item = items[i];
   const offset = atInClip - (Number(item.at) || 0);
   if (offset < 0.3 || itemDuration(item) - offset < 0.3) return items;
-  const first = { ...item, out: r3(item.in + offset), fadeOut: 0 };
-  const second = { ...item, id: newId(), in: r3(item.in + offset), at: r3((Number(item.at) || 0) + offset), fadeIn: 0 };
+  // the two halves meet at the cut, so nothing fades or moves there (overlays: no exit on the first half, no entrance on the second)
+  const isOverlay = 'inEffect' in item || Boolean(item.box); // overlays and titles carry appear / disappear effects
+  const first = { ...item, out: r3(item.in + offset), fadeOut: 0, ...(isOverlay ? { outEffect: 'none' } : {}) };
+  const second = { ...item, id: newId(), in: r3(item.in + offset), at: r3((Number(item.at) || 0) + offset), fadeIn: 0, ...(isOverlay ? { inEffect: 'none' } : {}) };
   return [...items.slice(0, i), first, second, ...items.slice(i + 1)];
 }
 
@@ -201,6 +350,9 @@ export function hostItemAt(comp, t) {
 
 /** Length of the media an item comes from (for trim limits). */
 export function mediaDuration(item, { project, assets }) {
+  // titles, zooms and still images have no file length of their own
+  if (!item.kind && !item.asset) return 3600;
+  if (item.asset && assets.find((a) => a.id === item.asset)?.kind === 'image') return 3600;
   if (item.kind === 'asset' || item.asset) return assets.find((a) => a.id === (item.asset || ''))?.duration ?? itemDuration(item);
   return project?.source?.duration ?? itemDuration(item);
 }
@@ -215,14 +367,19 @@ export function toPatch(comp) {
     captionsEnabled: comp.captionsEnabled, captionStyle: comp.captionStyle,
     video: comp.video.map((v) => ({
       id: v.id, kind: v.kind, clip: v.clip || null, asset: v.asset || null, in: v.in, out: v.out, layout: v.layout || 'inherit', regions: v.regions || [], volume: v.volume ?? 1, muted: Boolean(v.muted), label: v.label || undefined,
-      overlays: (v.overlays || []).map((o) => ({ id: o.id, asset: o.asset, at: o.at || 0, in: o.in, out: o.out, box: o.box, opacity: o.opacity ?? 1, volume: o.volume ?? 1, muted: o.muted ?? true, hideCaptions: Boolean(o.hideCaptions), label: o.label || undefined })),
+      overlays: (v.overlays || []).map((o) => ({ id: o.id, asset: o.asset, at: o.at || 0, in: o.in, out: o.out, box: o.box, opacity: o.opacity ?? 1, volume: o.volume ?? 1, muted: o.muted ?? true, hideCaptions: Boolean(o.hideCaptions), inEffect: OVERLAY_EFFECTS.includes(o.inEffect) ? o.inEffect : 'none', inDuration: o.inDuration ?? 0.5, outEffect: OVERLAY_EFFECTS.includes(o.outEffect) ? o.outEffect : 'none', outDuration: o.outDuration ?? 0.5, label: o.label || undefined })),
       music: (v.music || []).map(audioPatch),
       sfx: (v.sfx || []).map(audioPatch),
+      texts: (v.texts || []).filter((t) => String(t.text || '').trim()).map((t) => ({ id: t.id, text: String(t.text).slice(0, 300), at: t.at || 0, in: 0, out: r3(itemDuration(t)), x: t.x ?? 0.5, y: t.y ?? 0.2, size: t.size ?? 0.06, color: t.color || '#FFFFFF', background: t.background !== false, bgColor: t.bgColor || '#000000', bold: t.bold !== false, font: t.font || undefined, inEffect: OVERLAY_EFFECTS.includes(t.inEffect) ? t.inEffect : 'none', inDuration: t.inDuration ?? 0.5, outEffect: OVERLAY_EFFECTS.includes(t.outEffect) ? t.outEffect : 'none', outDuration: t.outDuration ?? 0.5 })),
+      zooms: (v.zooms || []).map((z) => ({ id: z.id, at: z.at || 0, in: 0, out: r3(itemDuration(z)), amount: z.amount ?? 0.15 })),
+      cuts: (v.cuts || []).map((c) => ({ start: c.start, end: c.end })),
     })),
     overlays: [],
     audio: [],
     transitions: comp.transitions.map((t) => strip({ afterItemId: t.afterItemId, type: t.type, duration: t.duration })),
     fadeIn: comp.fadeIn || 0, fadeOut: comp.fadeOut || 0,
+    progressBar: { enabled: Boolean(comp.progressBar?.enabled), color: comp.progressBar?.color || '#FFD400', position: comp.progressBar?.position === 'top' ? 'top' : 'bottom', height: comp.progressBar?.height ?? 0.012 },
+    audioFx: { ducking: Boolean(comp.audioFx?.ducking), duckAmount: comp.audioFx?.duckAmount ?? 0.6, normalize: Boolean(comp.audioFx?.normalize), denoise: Boolean(comp.audioFx?.denoise) },
   };
 }
 
@@ -232,5 +389,6 @@ export function isExtended(comp) {
   const own = comp.clip || null;
   const extraVideo = comp.video.some((v) => !(v.kind === 'clip' && own && v.clip === own)) || comp.video.length !== 1;
   const counts = attachmentCounts(comp);
-  return extraVideo || counts.overlays > 0 || counts.audio > 0 || comp.transitions.length > 0 || (comp.fadeIn || 0) > 0 || (comp.fadeOut || 0) > 0;
+  const more = comp.video.some((v) => (v.texts || []).length || (v.zooms || []).length || (v.cuts || []).length) || Boolean(comp.progressBar?.enabled) || Boolean(comp.audioFx?.normalize || comp.audioFx?.denoise);
+  return extraVideo || more || counts.overlays > 0 || counts.audio > 0 || comp.transitions.length > 0 || (comp.fadeIn || 0) > 0 || (comp.fadeOut || 0) > 0;
 }

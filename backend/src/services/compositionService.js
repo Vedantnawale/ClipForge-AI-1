@@ -3,7 +3,7 @@ import { Asset, Clip, Composition, Export } from '../models/index.js';
 import { storage, keys } from '../lib/storage/index.js';
 import { computeFrame } from '../lib/ffmpeg.js';
 import { computeLayout, renderPlan, LAYOUTS } from '../lib/layout.js';
-import { timelinePositions, shiftCaptions, hideCaptionsDuring, itemDuration, placeAttachments, attachLegacyTracks } from '../lib/timeline.js';
+import { timelinePositions, shiftCaptions, hideCaptionsDuring, itemDuration, placeAttachments, attachLegacyTracks, keepRanges, cutTime } from '../lib/timeline.js';
 import { captionsRelativeTo } from '../lib/time.js';
 import { resolveDisplay, applyDisplay } from '../lib/display.js';
 import { ProcessingError, conflict, notFound, badRequest } from '../lib/errors.js';
@@ -104,7 +104,9 @@ export function isExtended(comp) {
   const own = comp.clip ? String(comp.clip) : null;
   const extraVideo = comp.video.some((v) => !(v.kind === 'clip' && own && String(v.clip) === own)) || comp.video.length !== 1;
   const counts = attachmentCounts(comp);
-  return extraVideo || counts.overlays > 0 || counts.audio > 0 || comp.transitions.length > 0 || comp.fadeIn > 0 || comp.fadeOut > 0;
+  // titles, punch-in zooms, cut-out pauses, the progress bar and the audio clean-up are all drawn by the timeline renderer too
+  const more = comp.video.some((v) => (v.texts || []).length || (v.zooms || []).length || (v.cuts || []).length) || Boolean(comp.progressBar?.enabled) || Boolean(comp.audioFx?.normalize || comp.audioFx?.denoise);
+  return extraVideo || more || counts.overlays > 0 || counts.audio > 0 || comp.transitions.length > 0 || comp.fadeIn > 0 || comp.fadeOut > 0;
 }
 
 /** How many overlays and audio items (music + sfx) the video items carry, old tracks included until they are migrated. */
@@ -171,7 +173,7 @@ export async function assertReferences(project, body) {
     if (v.kind === 'clip') { if (!v.clip) throw badRequest(`Item ${v.id}: a clip item needs a clip id`); clipIds.add(sid(v.clip)); }
     if (v.kind === 'asset') { if (!v.asset) throw badRequest(`Item ${v.id}: an asset item needs an asset id`); assetIds.add(sid(v.asset)); }
     if (v.kind === 'source' && !project.source) throw badRequest('This project has no source video');
-    for (const x of [...(v.overlays || []), ...(v.music || []), ...(v.sfx || [])]) {
+    for (const x of [...(v.overlays || []), ...(v.music || []), ...(v.sfx || []), ...(v.texts || []), ...(v.zooms || [])]) {
       if (x.asset) assetIds.add(sid(x.asset));
       if (subIds.has(x.id)) throw badRequest(`Item ${v.id}: attachment ids must be unique (${x.id})`);
       subIds.add(x.id);
@@ -189,7 +191,8 @@ export async function assertReferences(project, body) {
     const kinds = new Map(assets.map((a) => [a._id.toString(), a.kind]));
     for (const v of body.video || []) if (v.kind === 'asset' && kinds.get(sid(v.asset)) !== 'video') throw badRequest(`Item ${v.id}: only video assets can go on the video track`);
     for (const o of body.overlays || []) if (kinds.get(sid(o.asset)) !== 'video') throw badRequest(`Overlay ${o.id}: only video assets can be overlaid`);
-    for (const v of body.video || []) for (const o of v.overlays || []) if (kinds.get(sid(o.asset)) !== 'video') throw badRequest(`Overlay ${o.id} on item ${v.id}: only video assets can be overlaid`);
+    for (const v of body.video || []) for (const o of v.overlays || []) if (!['video', 'image'].includes(kinds.get(sid(o.asset)))) throw badRequest(`Overlay ${o.id} on item ${v.id}: only video and image files can be overlaid`);
+    for (const v of body.video || []) for (const a of [...(v.music || []), ...(v.sfx || [])]) if (kinds.get(sid(a.asset)) === 'image') throw badRequest(`Item ${v.id}: an image cannot be used as audio`);
   }
   const ids = (body.video || []).map((v) => v.id);
   if (new Set(ids).size !== ids.length) throw badRequest('Video item ids must be unique');
@@ -202,6 +205,8 @@ export function applyEdit(comp, body) {
     if (body[k] !== undefined) comp[k] = body[k];
   }
   if (body.captionStyle) comp.captionStyle = { ...plain(comp.captionStyle), ...body.captionStyle };
+  if (body.progressBar) comp.progressBar = { ...plain(comp.progressBar), ...body.progressBar };
+  if (body.audioFx) comp.audioFx = { ...plain(comp.audioFx), ...body.audioFx };
   comp.version += 1;
   return comp;
 }
@@ -234,17 +239,26 @@ export async function resolveForRender(comp, project, { resolution } = {}) {
 
   const items = [];
   const captionSets = [];
+  // one entry per video item that renders: where its first and last piece sit in `items` (a clip with cut-out pauses is several pieces)
+  const hosts = [];
   for (const v of c.video) {
     const dur = itemDuration(v);
     if (!(dur > 0.05)) continue;
+    const pieces = keepRanges(v);
+    const first = items.length;
+    // the last piece keeps the item's id, so a transition "after this item" still leads into the next one
+    const pieceId = (k) => (k === pieces.length - 1 ? v.id : `${v.id}~${k}`);
     if (v.kind === 'asset') {
       const a = assetOf(v.asset, `Item "${v.label || v.id}"`);
       if (a.kind !== 'video') throw new ProcessingError(`Item "${v.label || v.id}" is not a video asset`, { code: 'BAD_ITEM' });
-      const inputIndex = addInput(storage.resolve(a.storageKey), v.in, dur);
       const layoutName = LAYOUTS.includes(v.layout) ? v.layout : 'fill';
       const layout = computeLayout({ width: a.width, height: a.height }, { ...opts, layout: layoutName, regions: v.regions || [] });
-      items.push({ id: v.id, inputIndex, in: 0, out: dur, hasAudio: a.hasAudio, volume: v.volume ?? 1, muted: v.muted, layout, segments: null });
-      captionSets.push([]);
+      pieces.forEach((r, k) => {
+        const len = Math.round((r.out - r.in) * 1000) / 1000;
+        items.push({ id: pieceId(k), inputIndex: addInput(storage.resolve(a.storageKey), r.in, len), in: 0, out: len, hasAudio: a.hasAudio, volume: v.volume ?? 1, muted: v.muted, layout, segments: null });
+        captionSets.push([]);
+      });
+      hosts.push({ item: v, first, last: items.length - 1 });
       continue;
     }
     if (!src?.storageKey) throw new ProcessingError('The project has no source video', { code: 'NO_SOURCE' });
@@ -259,22 +273,36 @@ export async function resolveForRender(comp, project, { resolution } = {}) {
       captions = (project.transcript?.segments || []).map((s) => plain(s));
     }
     if (LAYOUTS.includes(v.layout)) framing = { layout: v.layout, regions: v.regions || [], segments: [] };
-    const plan = renderPlan(base, framing, { ...opts, start: v.in, end: v.out, focusX: 0.5, focusY: 0.5 });
-    const inputIndex = addInput(storage.resolve(src.storageKey), v.in, dur);
-    items.push({ id: v.id, inputIndex, in: 0, out: dur, hasAudio: Boolean(src.hasAudio), volume: v.volume ?? 1, muted: v.muted, layout: plan.layout, segments: plan.segments });
-    captionSets.push(c.captionsEnabled ? applyDisplay(captionsRelativeTo(captions, v.in, v.out), display) : []);
+    pieces.forEach((r, k) => {
+      const len = Math.round((r.out - r.in) * 1000) / 1000;
+      const plan = renderPlan(base, framing, { ...opts, start: r.in, end: r.out, focusX: 0.5, focusY: 0.5 });
+      items.push({ id: pieceId(k), inputIndex: addInput(storage.resolve(src.storageKey), r.in, len), in: 0, out: len, hasAudio: Boolean(src.hasAudio), volume: v.volume ?? 1, muted: v.muted, layout: plan.layout, segments: plan.segments });
+      captionSets.push(c.captionsEnabled ? applyDisplay(captionsRelativeTo(captions, r.in, r.out), display) : []);
+    });
+    hosts.push({ item: v, first, last: items.length - 1 });
   }
   if (!items.length) throw new ProcessingError('The timeline has no video items', { code: 'EMPTY_TIMELINE' });
   const { positions, duration } = timelinePositions(items, c.transitions);
   const captions = [];
   positions.forEach((p, i) => captions.push(...shiftCaptions(captionSets[i], p.start)));
 
-  // per-clip overlays / music / sfx → timeline-absolute placements (clamped to their own clip)
-  const placed = placeAttachments(c.video.filter((v) => itemDuration(v) > 0.05), positions);
+  // per-clip overlays / music / sfx / titles / zooms -> timeline-absolute placements (clamped to their own clip).
+  // Their times are counted with the cut-out pauses still in, as the editor shows them, so they are first moved to where that moment lands once the pauses are gone.
+  const hostPositions = hosts.map((h) => { const start = positions[h.first].start, end = positions[h.last].end; return { id: h.item.id, start, end, duration: Math.round((end - start) * 1000) / 1000 }; });
+  const hostItems = hosts.map(({ item: v }) => {
+    if (!(v.cuts || []).length) return v;
+    const squeeze = (x) => { const at = cutTime(v, x.at || 0), end = cutTime(v, (x.at || 0) + itemDuration(x)); return { ...x, at, out: Math.round(((x.in ?? 0) + Math.max(0, end - at)) * 1000) / 1000 }; };
+    const shift = (x) => ({ ...x, at: cutTime(v, x.at || 0) }); // music keeps playing across a cut
+    return { ...v, overlays: (v.overlays || []).map(squeeze), texts: (v.texts || []).map(squeeze), zooms: (v.zooms || []).map(squeeze), music: (v.music || []).map(shift), sfx: (v.sfx || []).map(shift) };
+  });
+  const placed = placeAttachments(hostItems, hostPositions);
   const overlays = placed.overlays.filter((o) => o.start < duration).map((o) => {
     const a = assetOf(o.asset, `Overlay "${o.label || o.id}"`);
     const dur = Math.min(itemDuration(o), duration - o.start);
-    return { inputIndex: addInput(storage.resolve(a.storageKey), o.in, dur), in: 0, out: dur, start: o.start, box: o.box, opacity: o.opacity, hasAudio: a.hasAudio, muted: o.muted, volume: o.volume };
+    const still = a.kind === 'image';
+    const inputIndex = addInput(storage.resolve(a.storageKey), still ? 0 : o.in, dur);
+    if (still) inputRanges[inputIndex].loop = true;
+    return { inputIndex, in: 0, out: dur, start: o.start, box: o.box, opacity: o.opacity, hasAudio: !still && a.hasAudio, muted: o.muted, volume: o.volume, inEffect: o.inEffect, inDuration: o.inDuration, outEffect: o.outEffect, outDuration: o.outDuration };
   });
   // an overlay can hide the captions while it is on screen
   const hiddenSpans = placed.overlays.filter((o) => o.hideCaptions && o.start < duration).map((o) => [o.start, Math.min(duration, o.start + itemDuration(o))]);
@@ -284,9 +312,11 @@ export async function resolveForRender(comp, project, { resolution } = {}) {
     if (m.start >= duration || m.muted) continue;
     const a = assetOf(m.asset, `${m.track === 'sfx' ? 'Sound effect' : 'Music'} "${m.label || m.id}"`);
     const dur = Math.min(itemDuration(m), duration - m.start);
-    audio.push({ inputIndex: addInput(storage.resolve(a.storageKey), m.in, dur), in: 0, out: dur, start: m.start, volume: m.volume, fadeIn: m.fadeIn, fadeOut: m.fadeOut, muted: false, hasAudio: a.hasAudio });
+    audio.push({ inputIndex: addInput(storage.resolve(a.storageKey), m.in, dur), in: 0, out: dur, start: m.start, volume: m.volume, fadeIn: m.fadeIn, fadeOut: m.fadeOut, muted: false, hasAudio: a.hasAudio, track: m.track });
   }
-  return { width, height, inputs, inputRanges, items, overlays, audio, captions: shownCaptions, positions, duration, transitions: c.transitions, fadeIn: c.fadeIn, fadeOut: c.fadeOut, captionStyle: plain(comp.captionStyle), captionsEnabled: c.captionsEnabled, format: c.format };
+  const texts = placed.texts.filter((t) => t.start < duration && String(t.text || '').trim()).map((t) => ({ ...t, end: Math.min(duration, t.start + itemDuration(t)) }));
+  const zooms = placed.zooms.filter((z) => z.start < duration).map((z) => ({ start: z.start, in: 0, out: Math.min(itemDuration(z), duration - z.start), amount: z.amount ?? 0.15 }));
+  return { width, height, inputs, inputRanges, items, overlays, audio, captions: shownCaptions, texts, zooms, progressBar: c.progressBar || null, audioFx: c.audioFx || null, positions, duration, transitions: c.transitions, fadeIn: c.fadeIn, fadeOut: c.fadeOut, captionStyle: plain(comp.captionStyle), captionsEnabled: c.captionsEnabled, format: c.format };
 }
 
 export async function startCompositionPreview(comp) {

@@ -43,6 +43,9 @@ export const projectsApi = {
   exportAll: (id, body) => api.post(`/projects/${id}/export`, body).then((r) => r.data),
   exports: (id) => api.get(`/projects/${id}/exports`).then((r) => r.data.exports),
   sourceUrl: (id) => `/api/v1/projects/${id}/source`,
+  /** The light 720p copy the editor plays when the original is heavy (made once, in the background). */
+  proxyUrl: (id) => `/api/v1/projects/${id}/proxy`,
+  ensureProxy: (id, retry = false) => api.post(`/projects/${id}/proxy`, { retry }).then((r) => r.data.status),
   thumbnailUrl: (id) => `/api/v1/projects/${id}/thumbnail`,
 };
 
@@ -72,6 +75,11 @@ export const clipsApi = {
   exports: (id) => api.get(`/clips/${id}/exports`).then((r) => r.data.exports),
   previewUrl: (id, version) => `/api/v1/clips/${id}/preview${version ? `?v=${encodeURIComponent(version)}` : ''}`,
   srtUrl: (id) => `/api/v1/clips/${id}/captions.srt`,
+  /** Pauses in the clip's speech (source seconds), for "cut the pauses". */
+  silences: (id, body) => api.post(`/clips/${id}/silences`, body, { timeout: 5 * 60_000 }).then((r) => r.data.silences),
+  waveform: (id, start, end) => api.get(`/clips/${id}/waveform`, { params: { start, end }, timeout: 5 * 60_000 }).then((r) => r.data),
+  coverUrl: (id, t) => `/api/v1/clips/${id}/cover?t=${encodeURIComponent(t.toFixed(3))}`,
+  duplicate: (id) => api.post(`/clips/${id}/duplicate`).then((r) => r.data.clip),
 };
 
 export const exportsApi = {
@@ -112,6 +120,7 @@ export const assetsApi = {
   },
   remove: (id) => api.delete(`/assets/${id}`),
   streamUrl: (id) => `/api/v1/assets/${id}/stream`,
+  waveform: (id) => api.get(`/assets/${id}/waveform`, { timeout: 5 * 60_000 }).then((r) => r.data),
 };
 
 export const metaApi = {

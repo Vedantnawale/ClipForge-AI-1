@@ -20,6 +20,10 @@ const sourceSchema = new mongoose.Schema(
     videoCodec: { type: String },
     audioCodec: { type: String },
     hasAudio: { type: Boolean, default: true },
+    /** Light 720p copy for the editor only (services/proxyService.js); exports always read the original. */
+    proxyKey: { type: String },
+    proxyStatus: { type: String, enum: ['none', 'rendering', 'ready', 'failed'], default: 'none' },
+    proxyError: { type: String, maxlength: 500 },
   },
   { _id: false },
 );
@@ -124,6 +128,8 @@ projectSchema.methods.toSummary = function toSummary() {
           container: s.container,
           hasAudio: s.hasAudio,
           hasThumbnail: Boolean(s.thumbnailKey),
+          proxyStatus: s.proxyStatus || 'none',
+          proxyReady: s.proxyStatus === 'ready' && Boolean(s.proxyKey),
         }
       : null,
     createdAt: this.createdAt,

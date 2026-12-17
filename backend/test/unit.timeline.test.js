@@ -116,6 +116,39 @@ describe('composition render graph', () => {
     assert.match(fc, /\[vo0\]fade=t=in:st=0:d=0\.500,fade=t=out:st=9:d=1,subtitles='\/tmp\/c\.ass',format=yuv420p\[vout\]/);
     assert.match(fc, /\[amix\]afade=t=in:st=0:d=0\.500,afade=t=out:st=9:d=1,aresample=async=1\[aout\]/);
   });
+  test('overlay appear / disappear effects become alpha fades, a per-frame scale and moving positions', () => {
+    const items = [item('a', 10, { inputIndex: 0 })];
+    const ov = (extra) => ({ inputIndex: 1, in: 0, out: 3, start: 2, box: { x: 0.5, y: 0.1, w: 0.4, h: 0.3 }, opacity: 1, hasAudio: false, muted: true, ...extra });
+    const fcOf = (extra) => { const { args } = buildCompositionArgs({ ...base, items, overlays: [ov(extra)] }); return args[args.indexOf('-filter_complex') + 1]; };
+    // no effect: exactly the plain overlay as before
+    assert.match(fcOf({}), /format=yuva420p\[o0\];\[v0\]\[o0\]overlay=360:128:eof_action=pass/);
+    assert.match(fcOf({ inEffect: 'none', outEffect: 'none' }), /overlay=360:128:eof_action=pass/);
+    // fade in 0.5 s from the overlay's start, fade out over its last second
+    const fade = fcOf({ inEffect: 'fade', inDuration: 0.5, outEffect: 'fade', outDuration: 1 });
+    assert.match(fade, /format=yuva420p,fade=t=in:st=2:d=0\.500:alpha=1,fade=t=out:st=4:d=1:alpha=1\[o0\]/);
+    assert.match(fade, /overlay=360:128:eof_action=pass/, 'a fade does not move the overlay');
+    // slide in from the left, out to the bottom: x starts a full box-width off the left edge, y ends below the frame
+    const slide = fcOf({ inEffect: 'left', inDuration: 0.5, outEffect: 'bottom', outDuration: 0.5 });
+    assert.ok(slide.includes("overlay='360+(-648)*(1-min(1,max(0,(t-2)/0.500)))':'128+(1152)*min(1,max(0,(t-4.500)/0.500))':eof_action=pass:enable='between(t,2,5)'"), slide);
+    // zoom: scaled every frame and kept centred on its box
+    const zoom = fcOf({ inEffect: 'zoom', inDuration: 0.4 });
+    assert.ok(zoom.includes("scale=w='max(2,288*(0.3+0.700*min(1,max(0,(t-2)/0.400))))':h='max(2,384*(0.3+0.700*min(1,max(0,(t-2)/0.400))))':eval=frame[o0]"), zoom);
+    assert.ok(zoom.includes("overlay='360+(288-w)/2':'128+(384-h)/2':eof_action=pass"), zoom);
+    // an effect is never longer than half the overlay, and an unknown effect is ignored
+    assert.match(fcOf({ inEffect: 'fade', inDuration: 5 }), /fade=t=in:st=2:d=1\.500:alpha=1/);
+    assert.match(fcOf({ inEffect: 'spin', inDuration: 1 }), /overlay=360:128:eof_action=pass/);
+  });
+  test('the overlay schema accepts effects and defaults them to none', () => {
+    const one = (extra) => compositionSchema.partial().safeParse({ video: [{ id: 'a1', kind: 'clip', clip: '6b21466b3df9ebe1b257a31d', in: 1, out: 5, overlays: [{ id: 'o1', asset: '6b21466b3df9ebe1b257a31e', in: 0, out: 2, ...extra }] }] });
+    const plainOverlay = one({});
+    assert.ok(plainOverlay.success);
+    assert.deepEqual([plainOverlay.data.video[0].overlays[0].inEffect, plainOverlay.data.video[0].overlays[0].outEffect, plainOverlay.data.video[0].overlays[0].inDuration], ['none', 'none', 0.5]);
+    const withFx = one({ inEffect: 'left', inDuration: 0.8, outEffect: 'fade', outDuration: 1.2 });
+    assert.ok(withFx.success);
+    assert.deepEqual([withFx.data.video[0].overlays[0].inEffect, withFx.data.video[0].overlays[0].inDuration, withFx.data.video[0].overlays[0].outEffect], ['left', 0.8, 'fade']);
+    assert.equal(one({ inEffect: 'spin' }).success, false, 'unknown effect rejected');
+    assert.equal(one({ inDuration: 9 }).success, false, 'effect longer than the limit rejected');
+  });
   test('smart-framing segments inside an item are rendered with the shared framing chain', () => {
     const split = computeLayout(source, { layout: 'split', aspectRatio: '9:16', resolution: '720p' });
     const items = [item('a', 6, { inputIndex: 0, segments: [{ start: 0, end: 2, layout: lay }, { start: 2, end: 6, layout: split }] })];

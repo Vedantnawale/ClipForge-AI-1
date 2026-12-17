@@ -15,7 +15,7 @@ const r3 = (n) => Math.round(n * 1000) / 1000;
 const KIND_STYLES = { clip: 'bg-primary/70 border-primary', asset: 'bg-secondary/70 border-secondary', source: 'bg-info/70 border-info' };
 const LABEL_W = 80;
 
-function useDrag() {
+export function useDrag() {
   const state = useRef(null);
   const start = useCallback((e, payload, onMove, onEnd) => {
     e.preventDefault();
@@ -29,7 +29,7 @@ function useDrag() {
   return start;
 }
 
-function Ruler({ duration, pxPerSec, width }) {
+export function Ruler({ duration, pxPerSec, width }) {
   const step = pxPerSec >= 120 ? 0.5 : pxPerSec >= 60 ? 1 : pxPerSec >= 25 ? 2 : pxPerSec >= 12 ? 5 : 10;
   const marks = [];
   for (let t = 0; t <= Math.max(duration, 1) + step; t += step) marks.push(t);

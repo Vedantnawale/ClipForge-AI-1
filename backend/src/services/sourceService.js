@@ -2,8 +2,8 @@ import path from 'node:path';
 import fsp from 'node:fs/promises';
 import { config } from '../config/env.js';
 import { storage, keys } from '../lib/storage/index.js';
-import { probe, makeThumbnail } from '../lib/ffmpeg.js';
-import { sniffFile } from '../lib/magic.js';
+import { probe, makeThumbnail, repackForWeb } from '../lib/ffmpeg.js';
+import { sniffFile, mp4NeedsRepack } from '../lib/magic.js';
 import { ProcessingError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 
@@ -23,6 +23,10 @@ export async function attachSourceFile(project, tmpPath, { type, originalName, u
       throw new ProcessingError('The video has no audio track, so speech cannot be transcribed', { code: 'NO_AUDIO' });
     }
     const ext = path.extname(originalName || url || '').toLowerCase().match(/^\.[a-z0-9]{1,5}$/) ? path.extname(originalName || url || '').toLowerCase() : '.mp4';
+    // A fragmented MP4 (or one with its index at the end) makes the editor wait a long time before it can play: repack it, without re-encoding.
+    if (container === 'mp4' && ['.mp4', '.m4v'].includes(ext)) {
+      try { if (await mp4NeedsRepack(tmpPath)) { await repackForWeb(tmpPath); logger.info({ projectId: project._id.toString() }, 'Source repacked for browser playback'); } } catch (err) { logger.warn({ err: err.message }, 'Source repack failed; keeping the file as uploaded'); }
+    }
     const projectId = project._id.toString();
 
     // Replace any previous source.

@@ -31,6 +31,23 @@ export const TRANSITION_INFO = {
   blur: { label: 'Blur', description: 'Blurs through to the next shot.', xfade: 'hblur' },
 };
 
+/**
+ * How a picture-in-picture overlay can appear and disappear: `fade`, `zoom`
+ * (grows from / shrinks to a small box) or a slide from / to one side of the
+ * frame (`left`, `right`, `top`, `bottom`). Mirrored in the frontend
+ * (utils/timeline.js) so the editor preview moves the same way.
+ */
+export const OVERLAY_EFFECTS = ['none', 'fade', 'zoom', 'left', 'right', 'top', 'bottom'];
+export const MAX_OVERLAY_EFFECT = 5;
+/** Scale an overlay starts from (zoom in) or ends at (zoom out). */
+export const OVERLAY_ZOOM_FROM = 0.3;
+
+/** Punch-in zoom: seconds it takes to ease in and out, and the point of the frame it zooms towards (fractions; a little above the middle, where faces usually are). */
+export const ZOOM_RAMP = 0.25;
+export const ZOOM_ORIGIN = { x: 0.5, y: 0.4 };
+/** Kept parts shorter than this are dropped when pauses are cut out of a clip. */
+export const MIN_KEEP = 0.08;
+
 export const MIN_TRANSITION = 0.2;
 export const MAX_TRANSITION = 3;
 
@@ -39,6 +56,38 @@ const fmt = (n) => (Number.isInteger(n) ? String(n) : Number(n).toFixed(3));
 const even = (n) => Math.max(2, Math.round(n / 2) * 2);
 
 export const itemDuration = (item) => Math.max(0, (item.out ?? 0) - (item.in ?? 0));
+
+/**
+ * The parts of a video item that stay once its `cuts` (removed ranges, in the
+ * seconds of the item's own file) are taken out: [{ in, out }] in order. An
+ * item without cuts is one part.
+ */
+export function keepRanges(item) {
+  const a = item.in ?? 0, b = item.out ?? 0;
+  const cuts = (item.cuts || []).map((c) => [Math.max(a, Number(c.start) || 0), Math.min(b, Number(c.end) || 0)]).filter(([s, e]) => e - s > 0.02).sort((x, y) => x[0] - y[0]);
+  const out = [];
+  let cur = a;
+  for (const [s, e] of cuts) {
+    if (s - cur > MIN_KEEP) out.push({ in: r3(cur), out: r3(s) });
+    cur = Math.max(cur, e);
+  }
+  if (b - cur > MIN_KEEP) out.push({ in: r3(cur), out: r3(b) });
+  return out.length ? out : [{ in: a, out: b }];
+}
+
+/** Length of a video item once its cuts are removed. */
+export const keptDuration = (item) => r3(keepRanges(item).reduce((n, r) => n + (r.out - r.in), 0));
+
+/** Turns a time counted from the item's start with the cuts still in (what the editor shows) into the time in the output, where the cuts are gone. */
+export function cutTime(item, t) {
+  const abs = (item.in ?? 0) + Math.max(0, t);
+  let acc = 0;
+  for (const r of keepRanges(item)) {
+    if (abs >= r.out) acc += r.out - r.in;
+    else { acc += Math.max(0, abs - r.in); break; }
+  }
+  return r3(acc);
+}
 
 /** The transition after item `id`, or null. */
 export function transitionAfter(transitions, id) {
@@ -89,7 +138,7 @@ export const timelineDuration = (items, transitions) => timelinePositions(items,
  * plus `itemId` and, for audio, `track` ('music' | 'sfx').
  */
 export function placeAttachments(video, positions) {
-  const overlays = [], audio = [];
+  const overlays = [], audio = [], texts = [], zooms = [];
   (video || []).forEach((v, i) => {
     const p = positions?.[i];
     if (!p) return;
@@ -102,8 +151,10 @@ export function placeAttachments(video, positions) {
     for (const o of v.overlays || []) { const q = place(o); if (q) overlays.push(q); }
     for (const m of v.music || []) { const q = place(m); if (q) audio.push({ ...q, track: 'music' }); }
     for (const s of v.sfx || []) { const q = place(s); if (q) audio.push({ ...q, track: 'sfx' }); }
+    for (const t of v.texts || []) { const q = place(t); if (q) texts.push(q); }
+    for (const z of v.zooms || []) { const q = place(z); if (q) zooms.push(q); }
   });
-  return { overlays, audio };
+  return { overlays, audio, texts, zooms };
 }
 
 /**
@@ -148,17 +199,61 @@ function zoomExpr(from, d, amount, outward) {
   return outward ? `(1+${fmt(amount)}*(1-${p}))` : `(1+${fmt(amount)}*${p})`;
 }
 
+/** An overlay's appear / disappear effects with their lengths, never longer than half the overlay each. */
+export function overlayEffects(o, dur) {
+  const pick = (type, d) => {
+    const t = OVERLAY_EFFECTS.includes(type) ? type : 'none';
+    const len = Math.max(0, Math.min(Number(d) || 0, MAX_OVERLAY_EFFECT, dur / 2));
+    return t === 'none' || len < 0.05 ? { type: 'none', duration: 0 } : { type: t, duration: len };
+  };
+  return { enter: pick(o.inEffect, o.inDuration ?? 0.5), exit: pick(o.outEffect, o.outDuration ?? 0.5) };
+}
+
+/**
+ * FFmpeg pieces for an overlay's appear / disappear effects: extra filters for
+ * the overlay's own chain (alpha fades, a per-frame scale for zoom) and the
+ * `x:y` position of the overlay filter (expressions in `t` when it slides or
+ * zooms, plain numbers otherwise). `pin` runs 0 → 1 while it appears, `pout`
+ * 0 → 1 while it disappears.
+ */
+export function overlayEffectFilters(o, { start, dur, ox, oy, ow, oh, W, H, wholeFrame = false }) {
+  const { enter, exit } = overlayEffects(o, dur);
+  const end = start + dur;
+  const pin = enter.duration ? `min(1,max(0,(t-${fmt(start)})/${fmt(enter.duration)}))` : '1';
+  const pout = exit.duration ? `min(1,max(0,(t-${fmt(end - exit.duration)})/${fmt(exit.duration)}))` : '0';
+  const chain = [];
+  if (enter.type === 'fade') chain.push(`fade=t=in:st=${fmt(start)}:d=${fmt(enter.duration)}:alpha=1`);
+  if (exit.type === 'fade') chain.push(`fade=t=out:st=${fmt(end - exit.duration)}:d=${fmt(exit.duration)}:alpha=1`);
+  const zoomIn = enter.type === 'zoom', zoomOut = exit.type === 'zoom';
+  if (zoomIn || zoomOut) {
+    const z = [zoomIn ? `(${OVERLAY_ZOOM_FROM}+${fmt(1 - OVERLAY_ZOOM_FROM)}*${pin})` : null, zoomOut ? `(1-${fmt(1 - OVERLAY_ZOOM_FROM)}*${pout})` : null].filter(Boolean).join('*');
+    chain.push(`scale=w='max(2,${ow}*${z})':h='max(2,${oh}*${z})':eval=frame`);
+  }
+  // distance to push the box fully off each side of the frame
+  // (a title drawn as an image slides one whole frame instead, the way the other titles do)
+  const off = wholeFrame ? { left: [-W, 0], right: [W, 0], top: [0, -H], bottom: [0, H] } : { left: [-(ox + ow), 0], right: [W - ox, 0], top: [0, -(oy + oh)], bottom: [0, H - oy] };
+  const xs = [String(ox)], ys = [String(oy)];
+  if (zoomIn || zoomOut) { xs.push(`(${ow}-w)/2`); ys.push(`(${oh}-h)/2`); } // a zooming overlay stays centred on its box
+  if (off[enter.type]) { const [dx, dy] = off[enter.type]; if (dx) xs.push(`(${dx})*(1-${pin})`); if (dy) ys.push(`(${dy})*(1-${pin})`); }
+  if (off[exit.type]) { const [dx, dy] = off[exit.type]; if (dx) xs.push(`(${dx})*${pout}`); if (dy) ys.push(`(${dy})*${pout}`); }
+  const expr = (list) => (list.length === 1 ? list[0] : `'${list.join('+')}'`);
+  return { chain, position: `${expr(xs)}:${expr(ys)}`, enter, exit };
+}
+
 /**
  * Builds the FFmpeg arguments for a composition.
  * @param {object} p
  * @param {Array<{id,inputIndex,in,out,hasAudio,volume,muted,layout,segments}>} p.items video track, in order
  * @param {Array<{afterItemId,type,duration}>} p.transitions
- * @param {Array<{inputIndex,in,out,start,box:{x,y,w,h},opacity,hasAudio,muted,volume}>} p.overlays
+ * @param {Array<{inputIndex,in,out,start,box:{x,y,w,h},opacity,hasAudio,muted,volume,inEffect,inDuration,outEffect,outDuration}>} p.overlays
  * @param {Array<{inputIndex,in,out,start,volume,fadeIn,fadeOut,muted,hasAudio}>} p.audio flattened music / sfx items
+ * @param {Array<{start,in,out,amount}>} p.zooms punch-in zooms on the joined video (timeline seconds)
+ * @param {{enabled,color,position,height}} p.progressBar a bar that fills across the frame as the video plays
+ * @param {{ducking,duckAmount,normalize,denoise}} p.audioFx music ducks under the voice, loudness is evened out, hiss is reduced
  * @param {string[]} p.inputs file paths, index = inputIndex (each item has its own input; seeks are done with -ss on the input)
  * @param {{ss:number,t:number}[]} p.inputRanges per input seek + length (seconds)
  */
-export function buildCompositionArgs({ output, width, height, fps = 30, items, transitions = [], overlays = [], audio = [], inputs, inputRanges, fadeIn = 0, fadeOut = 0, assPath, format = 'mp4', fast = false, preset = 'veryfast', crf = 23 }) {
+export function buildCompositionArgs({ output, width, height, fps = 30, items, transitions = [], overlays = [], audio = [], zooms = [], progressBar = null, audioFx = null, inputs, inputRanges, fadeIn = 0, fadeOut = 0, assPath, format = 'mp4', fast = false, preset = 'veryfast', crf = 23 }) {
   if (!items?.length) throw new ProcessingError('The timeline has no video items', { code: 'EMPTY_TIMELINE' });
   if (!(width > 0 && height > 0)) throw new ProcessingError('Output size unknown', { code: 'BAD_SIZE' });
   const W = even(width), H = even(height);
@@ -201,19 +296,34 @@ export function buildCompositionArgs({ output, width, height, fps = 30, items, t
     vcur = vn; acur = an;
   }
 
+  // --- punch-in zooms: the joined picture eases in towards ZOOM_ORIGIN and back out (overlays and captions are added after, so they stay put) ---
+  const punches = (zooms || []).filter((z) => itemDuration(z) > 0.1 && z.amount > 0 && z.start < total);
+  if (punches.length) {
+    const z = `(1+${punches.map((q) => {
+      const d = Math.min(itemDuration(q), total - q.start), ramp = Math.min(ZOOM_RAMP, d / 2);
+      return `${fmt(Math.min(1, q.amount))}*clip((t-${fmt(q.start)})/${fmt(ramp)},0,1)*clip((${fmt(q.start + d)}-t)/${fmt(ramp)},0,1)`;
+    }).join('+')})`;
+    parts.push(`${vcur}scale=w='iw*${z}':h='ih*${z}':eval=frame,crop=${W}:${H}:(iw-${W})*${ZOOM_ORIGIN.x}:(ih-${H})*${ZOOM_ORIGIN.y}[vz]`);
+    vcur = '[vz]';
+  }
+
   // --- overlays (picture in picture) ---
   const mixInputs = [];
+  const musicInputs = [];
   overlays.forEach((o, k) => {
     const dur = itemDuration(o);
     if (!(dur > 0)) return;
-    const ow = even(W * Math.max(0.05, Math.min(1, o.box?.w ?? 1))), oh = even(H * Math.max(0.05, Math.min(1, o.box?.h ?? 1)));
-    const ox = Math.round(W * Math.max(0, Math.min(1, o.box?.x ?? 0))), oy = Math.round(H * Math.max(0, Math.min(1, o.box?.y ?? 0)));
+    // `px` is an exact place in pixels (a title drawn as an image: it may be small or hang over an edge)
+    const ow = o.px ? even(o.px.w) : even(W * Math.max(0.05, Math.min(1, o.box?.w ?? 1))), oh = o.px ? even(o.px.h) : even(H * Math.max(0.05, Math.min(1, o.box?.h ?? 1)));
+    const ox = o.px ? Math.round(o.px.x) : Math.round(W * Math.max(0, Math.min(1, o.box?.x ?? 0))), oy = o.px ? Math.round(o.px.y) : Math.round(H * Math.max(0, Math.min(1, o.box?.y ?? 0)));
     const opacity = Math.max(0, Math.min(1, o.opacity ?? 1));
     const chain = [`[${o.inputIndex}:v]trim=0:${fmt(dur)}`, `setpts=PTS-STARTPTS+${fmt(o.start)}/TB`, `scale=${ow}:${oh}:flags=bicubic`, `fps=${fps}`, 'format=yuva420p'];
+    const fx = overlayEffectFilters(o, { start: o.start, dur, ox, oy, ow, oh, W, H, wholeFrame: Boolean(o.px) });
+    chain.push(...fx.chain);
     if (opacity < 0.999) chain.push(`colorchannelmixer=aa=${fmt(opacity)}`);
     parts.push(`${chain.join(',')}[o${k}]`);
     const next = `[vo${k}]`;
-    parts.push(`${vcur}[o${k}]overlay=${ox}:${oy}:eof_action=pass:enable='between(t,${fmt(o.start)},${fmt(o.start + dur)})'${next}`);
+    parts.push(`${vcur}[o${k}]overlay=${fx.position}:eof_action=pass:enable='between(t,${fmt(o.start)},${fmt(o.start + dur)})'${next}`);
     vcur = next;
     if (!o.muted && o.hasAudio && (o.volume ?? 1) > 0) {
       const ms = Math.round(o.start * 1000);
@@ -233,13 +343,36 @@ export function buildCompositionArgs({ output, width, height, fps = 30, items, t
     const ms = Math.round(m.start * 1000);
     chain.push(`adelay=${ms}|${ms}`);
     parts.push(`${chain.join(',')}[m${k}]`);
-    mixInputs.push(`[m${k}]`);
+    (m.track === 'music' ? musicInputs : mixInputs).push(`[m${k}]`);
   });
 
+  // --- progress bar: a strip that slides in from the left until it fills the width at the end ---
+  if (progressBar?.enabled) {
+    const bh = even(Math.max(4, H * Math.max(0.004, Math.min(0.05, progressBar.height ?? 0.012))));
+    const colour = /^#[0-9a-fA-F]{6}$/.test(progressBar.color || '') ? progressBar.color.slice(1) : 'FFD400';
+    parts.push(`color=c=0x${colour}:s=${W}x${bh}:r=${fps}:d=${fmt(total)}[pb]`);
+    parts.push(`${vcur}[pb]overlay=x='-w+w*t/${fmt(total)}':y=${progressBar.position === 'top' ? 0 : H - bh}:eof_action=pass[vpb]`);
+    vcur = '[vpb]';
+  }
+
   // --- final mix + fades + captions ---
-  let aout = acur;
+  const fx = audioFx || {};
+  let voice = acur;
+  // hiss / hum reduction on the spoken audio only (music stays as it is)
+  if (fx.denoise) { parts.push(`${voice}highpass=f=80,afftdn=nf=-25[aden]`); voice = '[aden]'; }
+  // ducking: the music is turned down by a compressor that listens to the voice
+  if (fx.ducking && musicInputs.length) {
+    parts.push(`${voice}asplit=2[avoice][akey]`);
+    voice = '[avoice]';
+    let music = musicInputs[0];
+    if (musicInputs.length > 1) { parts.push(`${musicInputs.join('')}amix=inputs=${musicInputs.length}:normalize=0:duration=longest:dropout_transition=0[amusic]`); music = '[amusic]'; }
+    const ratio = 2 + 18 * Math.max(0, Math.min(1, fx.duckAmount ?? 0.6));
+    parts.push(`${music}[akey]sidechaincompress=threshold=0.03:ratio=${fmt(ratio)}:attack=20:release=400[aduck]`);
+    mixInputs.push('[aduck]');
+  } else mixInputs.push(...musicInputs);
+  let aout = voice;
   if (mixInputs.length) {
-    parts.push(`${acur}${mixInputs.join('')}amix=inputs=${mixInputs.length + 1}:normalize=0:duration=first:dropout_transition=0[amix]`);
+    parts.push(`${voice}${mixInputs.join('')}amix=inputs=${mixInputs.length + 1}:normalize=0:duration=first:dropout_transition=0[amix]`);
     aout = '[amix]';
   }
   const fi = Math.max(0, Math.min(fadeIn, total / 2)), fo = Math.max(0, Math.min(fadeOut, total / 2));
@@ -250,11 +383,14 @@ export function buildCompositionArgs({ output, width, height, fps = 30, items, t
   if (assPath) vpost.push(`subtitles='${escapeFilterPath(assPath)}'`);
   vpost.push('format=yuv420p');
   parts.push(`${vcur}${vpost.join(',')}[vout]`);
+  // even loudness for every export (-14 LUFS, the level the short-video platforms play at); loudnorm works at 192 kHz, so come back to 48 kHz
+  if (fx.normalize) apost.unshift('loudnorm=I=-14:TP=-1.5:LRA=11', 'aresample=48000');
   parts.push(`${aout}${[...apost, 'aresample=async=1'].join(',')}[aout]`);
 
   const args = ['-hide_banner', '-nostdin', '-y'];
   inputs.forEach((path, idx) => {
     const r = inputRanges?.[idx];
+    if (r?.loop) args.push('-loop', '1', '-framerate', String(fps)); // a still image shown for as long as its overlay lasts
     if (r && r.ss > 0) args.push('-ss', fmt(r.ss));
     if (r && r.t > 0) args.push('-t', fmt(r.t + 0.5)); // a little slack so trims never run out of frames
     args.push('-i', path);

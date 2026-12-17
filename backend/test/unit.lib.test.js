@@ -1,12 +1,15 @@
 import './helpers.js';
 import { test, describe } from 'node:test';
+import os from 'node:os';
+import fs from 'node:fs';
+import nodePath from 'node:path';
 import assert from 'node:assert/strict';
 import { validateRange, captionsRelativeTo, assTime, formatTimestamp } from '../src/lib/time.js';
-import { buildRenderArgs, computeFrame, buildExtractAudioArgs, parseSilences, escapeFilterPath } from '../src/lib/ffmpeg.js';
+import { buildRenderArgs, computeFrame, buildExtractAudioArgs, parseSilences, escapeFilterPath, buildRepackArgs } from '../src/lib/ffmpeg.js';
 import { buildAss, buildSrt, wrapCaption } from '../src/lib/captions.js';
 import { romanizeDevanagari, hasDevanagari } from '../src/lib/romanize.js';
 import { parsePublicUrl, assertPublicUrl, isPrivateAddress } from '../src/lib/ssrf.js';
-import { sniffVideo, safeExtension } from '../src/lib/magic.js';
+import { sniffVideo, safeExtension, mp4NeedsRepack } from '../src/lib/magic.js';
 import { canTransition } from '../src/models/ProcessingJob.js';
 import { LocalStorage } from '../src/lib/storage/localStorage.js';
 
@@ -158,6 +161,31 @@ describe('magic bytes + extensions', () => {
   test('safeExtension', () => {
     assert.equal(safeExtension('a.MP4'), '.mp4');
     assert.equal(safeExtension('a.exe'), null);
+  });
+});
+
+describe('mp4 layout for browser playback', () => {
+  const box = (type, payload = 8) => { const b = Buffer.alloc(8 + payload); b.writeUInt32BE(8 + payload, 0); b.write(type, 4, 'latin1'); return b; };
+  const file = (name, ...boxes) => { const p = nodePath.join(os.tmpdir(), `clipforge-test-${process.pid}-${name}.mp4`); fs.writeFileSync(p, Buffer.concat(boxes)); return p; };
+  test('mp4NeedsRepack flags fragmented files and files with the index after the media', async () => {
+    const cases = [
+      ['faststart', [box('ftyp'), box('moov', 64), box('mdat', 256)], false],
+      ['faststart-free', [box('ftyp'), box('free'), box('moov', 64), box('mdat', 256)], false],
+      ['moov-last', [box('ftyp'), box('free'), box('mdat', 256), box('moov', 64)], true],
+      ['fragmented', [box('ftyp'), box('moov', 64), box('moof', 32), box('mdat', 256), box('moof', 32), box('mdat', 256)], true],
+      ['not-mp4', [Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])], false],
+    ];
+    for (const [name, boxes, expected] of cases) {
+      const p = file(name, ...boxes);
+      try { assert.equal(await mp4NeedsRepack(p), expected, name); } finally { fs.unlinkSync(p); }
+    }
+  });
+  test('buildRepackArgs copies the streams (no re-encode) and puts the index first', () => {
+    const args = buildRepackArgs('/tmp/in file.mp4', '/tmp/out.mp4');
+    assert.deepEqual(args.slice(args.indexOf('-c'), args.indexOf('-c') + 2), ['-c', 'copy']);
+    assert.deepEqual(args.slice(args.indexOf('-movflags'), args.indexOf('-movflags') + 2), ['-movflags', '+faststart']);
+    assert.ok(args.includes('/tmp/in file.mp4') && args[args.length - 1] === '/tmp/out.mp4', 'paths are passed as plain arguments');
+    assert.ok(!args.some((a) => /libx264|-crf|-vf/.test(a)), 'nothing is re-encoded or filtered');
   });
 });
 

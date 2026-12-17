@@ -9,8 +9,8 @@ import { requireAuth } from '../middleware/auth.js';
 import { importLimiter } from '../middleware/rateLimit.js';
 import { uploadAsset } from '../middleware/upload.js';
 import { storage, keys } from '../lib/storage/index.js';
-import { probeMedia } from '../lib/ffmpeg.js';
-import { assetExtension } from '../lib/magic.js';
+import { probeMedia, probeImage, repackForWeb, audioPeaks } from '../lib/ffmpeg.js';
+import { assetExtension, mp4NeedsRepack, isImageExtension } from '../lib/magic.js';
 import { loadOwnedProject } from '../services/projectService.js';
 import { loadOwnedAsset } from '../services/compositionService.js';
 
@@ -32,10 +32,16 @@ router.post('/', importLimiter, (req, res, next) => uploadAsset(req, res, (err) 
   try {
     if (!/^[0-9a-fA-F]{24}$/.test(req.body.projectId || '')) throw badRequest('projectId is required');
     const project = await loadOwnedProject(req.user._id, req.body.projectId);
-    const meta = await probeMedia(file.path);
+    // a still image (logo, sticker, screenshot) is shown as an overlay for as long as the user likes
+    const image = isImageExtension(assetExtension(file.originalname));
+    const meta = image ? { ...(await probeImage(file.path)), duration: 0, hasVideo: false, hasAudio: false, container: 'image' } : await probeMedia(file.path);
     if (meta.duration > 3 * 3600) throw badRequest('Assets longer than 3 hours are not supported');
+    // overlay videos play in the editor too: repack an MP4 a browser would be slow to open (no re-encode); a failure keeps the upload as it is
+    if (meta.hasVideo && ['.mp4', '.m4v'].includes(assetExtension(file.originalname) || '')) {
+      try { if (await mp4NeedsRepack(file.path)) await repackForWeb(file.path); } catch { /* keep the uploaded file */ }
+    }
     const asset = new Asset({
-      owner: req.user._id, project: project._id, kind: meta.hasVideo ? 'video' : 'audio',
+      owner: req.user._id, project: project._id, kind: image ? 'image' : meta.hasVideo ? 'video' : 'audio',
       name: path.basename(file.originalname || 'asset').slice(0, 200), mimeType: file.mimetype, container: meta.container,
       duration: meta.duration, width: meta.width, height: meta.height, hasAudio: meta.hasAudio, sizeBytes: file.size,
       storageKey: 'pending',
@@ -55,8 +61,22 @@ router.get('/:id/stream', asyncHandler(async (req, res) => {
   const asset = await loadOwnedAsset(req.user._id, req.params.id);
   if (!(await storage.exists(asset.storageKey))) throw notFound('Asset file is missing');
   const ext = path.extname(asset.storageKey).toLowerCase();
-  const types = { '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.aac': 'audio/aac', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.flac': 'audio/flac', '.opus': 'audio/ogg', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska' };
+  const types = { '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.aac': 'audio/aac', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.flac': 'audio/flac', '.opus': 'audio/ogg', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
   res.sendFile(storage.resolve(asset.storageKey), { acceptRanges: true, cacheControl: false, headers: { 'Content-Type': types[ext] || (asset.kind === 'audio' ? 'audio/mpeg' : 'video/mp4') } });
+}));
+
+/** Waveform of an audio / video asset for the timeline bars: `peaks` are 0..1 across the whole file. */
+const waves = new Map();
+router.get('/:id/waveform', asyncHandler(async (req, res) => {
+  const asset = await loadOwnedAsset(req.user._id, req.params.id);
+  if (!asset.hasAudio) return res.json({ peaks: [], duration: asset.duration });
+  const buckets = Math.max(50, Math.min(2000, Math.round(asset.duration * 20)));
+  const key = `${asset._id}:${buckets}`;
+  if (!waves.has(key)) {
+    if (waves.size > 100) waves.delete(waves.keys().next().value);
+    waves.set(key, await audioPeaks(storage.resolve(asset.storageKey), { buckets }));
+  }
+  res.set('Cache-Control', 'private, max-age=3600').json({ peaks: waves.get(key), duration: asset.duration });
 }));
 
 router.delete('/:id', asyncHandler(async (req, res) => {
