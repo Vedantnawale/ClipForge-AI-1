@@ -1,4 +1,4 @@
-import { selectHighlights } from './heuristic.js';
+import { selectHighlights, DEFAULT_OPTIONS } from './heuristic.js';
 import { getLlmProvider } from '../llm/provider.js';
 
 /**
@@ -19,7 +19,7 @@ const strategies = {
     const selected = [];
     for (const c of candidates) {
       if (selected.length >= options.count) break;
-      if (selected.every((s) => overlap(s, c) <= (options.maxOverlapRatio ?? 0.2))) selected.push(c);
+      if (selected.every((s) => overlap(s, c) <= (options.maxOverlapRatio ?? DEFAULT_OPTIONS.maxOverlapRatio))) selected.push(c);
     }
     selected.sort((a, b) => a.start - b.start);
     return { ...base, candidates, selected, method: 'heuristic+llm', strategy: 'heuristic+llm', notes: `Heuristic candidates re-ranked by ${provider.name} (${provider.model || ''}).` };

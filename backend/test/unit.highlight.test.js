@@ -55,8 +55,7 @@ describe('selectHighlights', () => {
     const sorted = [...r.selected].sort((a, b) => a.start - b.start);
     for (let i = 1; i < sorted.length; i += 1) {
       const overlap = Math.max(0, Math.min(sorted[i - 1].end, sorted[i].end) - Math.max(sorted[i - 1].start, sorted[i].start));
-      const shorter = Math.min(sorted[i - 1].end - sorted[i - 1].start, sorted[i].end - sorted[i].start);
-      assert.ok(overlap / shorter <= 0.2, 'clips overlap too much');
+      assert.equal(overlap, 0, 'two clips share footage');
     }
     assert.ok(r.candidates[0].score >= r.candidates[r.candidates.length - 1].score, 'candidates are ranked');
   });

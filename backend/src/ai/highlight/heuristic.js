@@ -37,7 +37,8 @@ export const DEFAULT_OPTIONS = {
   minDuration: 20,
   maxDuration: 75,
   count: 5,
-  maxOverlapRatio: 0.2,
+  /** Share of the shorter clip two picked clips may have in common. 0: no footage appears in two clips. */
+  maxOverlapRatio: 0,
   minSpeechDensity: 0.55,
   maxGapSeconds: 2.5,
 };
