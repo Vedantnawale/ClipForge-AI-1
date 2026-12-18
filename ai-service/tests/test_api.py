@@ -41,6 +41,8 @@ def test_language_mode_never_translates():
         opts = _options_for_mode(mode)
         assert "task" not in opts  # task is hard-coded to "transcribe" in transcribe_file
     assert _options_for_mode("hi")["language"] == "hi"
+    assert _options_for_mode("auto", "ur")["language"] == "hi"  # Hindi speech detected as Urdu
+    assert _options_for_mode("auto", "en")["language"] == "en"
     assert _options_for_mode("hinglish")["language"] == "hi"
     assert _options_for_mode("hinglish")["language"] == "hi"
     assert _options_for_mode("auto")["language"] is None

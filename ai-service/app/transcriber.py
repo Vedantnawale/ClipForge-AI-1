@@ -14,6 +14,9 @@ Language handling (critical requirement):
                it gets. A mixed-script initial prompt was measured too: same words kept, 4x slower
                (it triggers whisper's temperature fallbacks), so it is not used.
 - hinglish  -> same as hi (kept as a separate mode for the UI and older projects).
+- Urdu      -> spoken Hindi and spoken Urdu sound the same, and whisper often detects Hindi
+               speech as `ur` and then writes it in Urdu script. Auto mode therefore treats a
+               detected `ur` as `hi`, so the text comes back in Devanagari / Hinglish.
 - en        -> language="en"
 `task` is always "transcribe" (never "translate").
 """
@@ -130,6 +133,9 @@ def _options_for_mode(language_mode: str, detected: Optional[str] = None) -> dic
     if settings.multilingual:
         # Re-detect the language on every window (opt-in: slow on CPU).
         opts["multilingual"] = True
+    if detected == "ur":
+        # Hindi speech is often detected as Urdu; transcribe it as Hindi so it is not in Urdu script
+        detected = "hi"
     if detected in INDIC_LANGUAGES:
         opts["language"] = detected
         opts.update(prompt)
