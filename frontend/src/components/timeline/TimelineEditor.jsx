@@ -331,7 +331,7 @@ const TimelineEditor = forwardRef(function TimelineEditor({ compositionId, embed
         actions={toolbar}
       />}
 
-      <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)_340px]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[260px_minmax(0,1fr)_340px]">
         <AssetPanel project={project} clips={ctx.clips} assets={ctx.assets} onAssetsChanged={(next) => setData((d) => ({ ...d, assets: typeof next === 'function' ? next(d.assets) : next }))} onAdd={(payload, track) => addItem(payload, track)} />
 
         <div className="card-surface flex flex-col items-center p-4">
@@ -394,7 +394,7 @@ const TimelineEditor = forwardRef(function TimelineEditor({ compositionId, embed
       </div>
 
       <div className="mt-4">
-        <div className="mb-1 flex items-center gap-2 text-xs">
+        <div className="mb-1 flex flex-wrap items-center gap-2 text-xs">
           <button className="btn btn-outline btn-xs" onClick={splitAtPlayhead} title="Split the selected (or active) item at the playhead (S)"><Scissors size={12} /> Split at playhead</button>
           <button className="btn btn-ghost btn-xs text-error" onClick={removeSelected} disabled={!selected} title={selected?.sub ? 'Remove the open overlay / music / sound effect (Delete)' : 'Remove the selected clip (Delete)'}><Trash2 size={12} /> Remove{selected?.sub ? ` ${ATTACHMENT_LABEL[selected.sub.kind].toLowerCase()}` : ''}</button>
           <span className="ml-auto text-base-content/50">Click a clip to edit it and its overlays, music and sound effects. Drag clips to reorder, drag their edges to trim, click the round marker on a cut to add a transition. Space plays, S splits, Ctrl+Z undoes.</span>

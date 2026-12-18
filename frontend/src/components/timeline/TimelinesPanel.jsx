@@ -36,7 +36,7 @@ export default function TimelinesPanel({ project, clips }) {
     <section className="mt-8" data-testid="timelines">
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <h2 className="flex items-center gap-2 text-xl font-semibold"><Clapperboard size={18} /> Timelines {list ? `(${list.length})` : ''}</h2>
-        <div className="ml-auto flex gap-2">
+        <div className="ml-auto flex flex-wrap gap-2">
           {clips.length > 0 && <button className="btn btn-primary btn-xs" onClick={() => create(true)} disabled={busy}>{busy ? <Spinner /> : <Plus size={12} />} New from all clips</button>}
           <button className="btn btn-outline btn-xs" onClick={() => create(false)} disabled={busy}><Plus size={12} /> New empty timeline</button>
         </div>
@@ -45,7 +45,7 @@ export default function TimelinesPanel({ project, clips }) {
       {!list ? <Spinner /> : list.length === 0 ? (
         <div className="card-surface p-4 text-sm text-base-content/60">No timelines yet.</div>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {list.map((c) => (
             <div key={c.id} className="card-surface flex items-center gap-3 p-3">
               <div className="min-w-0 flex-1">

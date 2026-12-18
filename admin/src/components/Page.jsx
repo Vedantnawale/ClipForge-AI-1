@@ -11,9 +11,9 @@ export default function Page({ title, hint, days, onDays, state, children }) {
           <h1 className="text-xl font-semibold">{title}</h1>
           {hint && <p className="muted text-sm">{hint}</p>}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {onDays && (
-            <div className="join" role="group" aria-label="Period">
+            <div className="join max-w-full overflow-x-auto" role="group" aria-label="Period">
               {RANGES.map((r) => <button key={r.days} type="button" className={`btn btn-xs join-item ${days === r.days ? 'btn-primary' : 'btn-outline'}`} onClick={() => onDays(r.days)}>{r.label}</button>)}
             </div>
           )}

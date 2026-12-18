@@ -35,7 +35,7 @@ export default function AssetPanel({ project, clips, assets, onAssetsChanged, on
   const dragData = (payload) => (e) => { e.dataTransfer.setData('application/x-clipforge-asset', JSON.stringify(payload)); e.dataTransfer.effectAllowed = 'copy'; };
 
   return (
-    <div className="card-surface flex max-h-[70vh] flex-col p-3">
+    <div className="card-surface flex max-h-[70vh] min-w-0 flex-col p-3">
       <div className="mb-2 flex items-center justify-between">
         <h2 className="font-semibold">Media</h2>
         <button className="btn btn-primary btn-xs" onClick={() => fileRef.current?.click()} disabled={Boolean(uploading)}>{uploading ? <Spinner /> : <UploadCloud size={12} />} Add file</button>

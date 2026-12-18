@@ -113,6 +113,17 @@ export default function ClipEditor() {
   const [waves, setWaves] = useState({}); // waveforms of the music / sound-effect files, by asset id
   const [templates, setTemplates] = useState(loadTemplates);
   const fileRef = useRef(null);
+  const [previewRoom, setPreviewRoom] = useState(0); // width available for the preview inside its card, in px
+  const previewWatch = useRef(null);
+  const previewBox = useCallback((el) => {
+    previewWatch.current?.disconnect();
+    previewWatch.current = null;
+    if (!el) return;
+    const measure = () => { const cs = getComputedStyle(el); setPreviewRoom(Math.max(120, Math.floor(el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)))); };
+    previewWatch.current = new ResizeObserver(measure);
+    previewWatch.current.observe(el);
+    measure();
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -510,7 +521,8 @@ export default function ClipEditor() {
   if (!data || !form || !source || !layout) return <LoadingState label="Loading clip…" />;
 
   const duration = form.end - form.start;
-  const previewScale = Math.min(1, 460 / layout.height, 640 / layout.width);
+  // the preview is at most 640 x 460 and never wider than the card it sits in (a phone screen)
+  const previewScale = Math.min(1, 460 / layout.height, 640 / layout.width, previewRoom ? previewRoom / layout.width : 1);
   const styleBase = form.editor.captionStyle;
   const mergedExports = exports.map((e) => ({ ...e, ...(liveExports[e.id] || {}) }));
   const fixedLayout = form.framing.layout === 'auto' ? 'fill' : form.framing.layout;
@@ -579,10 +591,10 @@ export default function ClipEditor() {
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
         {/* Preview */}
-        <div>
-          <div className="card-surface flex flex-col items-center p-4">
+        <div className="min-w-0">
+          <div ref={previewBox} className="card-surface flex flex-col items-center p-3 sm:p-4">
             <div className="relative overflow-hidden rounded-lg bg-black" style={{ width: layout.width * previewScale, height: layout.height * previewScale, maxWidth: '100%' }}>
               <video
                 ref={videoRef}
@@ -667,10 +679,10 @@ export default function ClipEditor() {
             <SpellCheck captions={form.captions} onFix={(pairs) => { const r = applyFixes(form.captions, pairs); if (r.count) update({ captions: r.captions }, ''); }} />
             <ul className="scrollbar-thin max-h-72 space-y-1 overflow-auto">
               {form.captions.map((c, i) => (
-                <li key={i} className={`flex items-center gap-1 rounded p-1 ${activeCaption === c ? 'bg-primary/10' : ''}`}>
+                <li key={i} className={`flex flex-wrap items-center gap-1 rounded p-1 sm:flex-nowrap ${activeCaption === c ? 'bg-primary/10' : ''}`}>
                   <input className="input input-bordered input-xs w-20 font-mono" defaultValue={formatDuration(c.start, { ms: true })} key={`s${i}-${c.start}`} onBlur={(e) => { const t = parseTimestamp(e.target.value); if (!Number.isNaN(t)) update({ captions: form.captions.map((x, k) => (k === i ? { ...x, start: t } : x)) }); }} />
                   <input className="input input-bordered input-xs w-20 font-mono" defaultValue={formatDuration(c.end, { ms: true })} key={`e${i}-${c.end}`} onBlur={(e) => { const t = parseTimestamp(e.target.value); if (!Number.isNaN(t)) update({ captions: form.captions.map((x, k) => (k === i ? { ...x, end: t } : x)) }); }} />
-                  <input className="input input-bordered input-xs flex-1" value={c.text} onChange={(e) => update({ captions: form.captions.map((x, k) => (k === i ? { ...x, text: e.target.value } : x)) })} />
+                  <input className="input input-bordered input-xs order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1" value={c.text} onChange={(e) => update({ captions: form.captions.map((x, k) => (k === i ? { ...x, text: e.target.value } : x)) })} />
                   {c.words?.length > 0 && <span className="badge badge-ghost badge-xs" title="Word timings from the transcript">⏱</span>}
                   <button className="btn btn-ghost btn-xs" onClick={() => seekTo(c.start)} aria-label="Seek"><Play size={12} /></button>
                   <button className="btn btn-ghost btn-xs text-error" onClick={() => update({ captions: form.captions.filter((_, k) => k !== i) })} aria-label="Remove caption"><Trash2 size={12} /></button>
@@ -740,9 +752,9 @@ export default function ClipEditor() {
         </div>
 
         {/* Controls */}
-        <aside className="space-y-4">
+        <aside className="min-w-0 space-y-4">
           <div role="tablist" aria-label="Settings" className="tabs tabs-boxed">
-            {TABS.map(({ id, label, Icon }) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={`tab flex-1 gap-1.5 whitespace-nowrap ${tab === id ? 'tab-active' : ''}`} onClick={() => setTab(id)}><Icon size={14} /> {label}</button>)}
+            {TABS.map(({ id, label, Icon }) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={`tab h-auto min-h-8 flex-1 flex-nowrap gap-1.5 whitespace-nowrap px-2 text-xs sm:text-sm ${tab === id ? 'tab-active' : ''}`} onClick={() => setTab(id)}><Icon size={14} /> {label}</button>)}
           </div>
           {tab === 'frame' && (
             <>
@@ -807,7 +819,7 @@ export default function ClipEditor() {
               <Field label="Start (s)"><input type="number" step="0.1" min="0" max={source.duration} className="input input-bordered input-sm w-full" value={form.start} onChange={(e) => update({ start: Math.max(0, Math.min(Number(e.target.value), form.end - 1)) })} /></Field>
               <Field label="End (s)"><input type="number" step="0.1" min="0" max={source.duration} className="input input-bordered input-sm w-full" value={form.end} onChange={(e) => update({ end: Math.min(source.duration, Math.max(Number(e.target.value), form.start + 1)) })} /></Field>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button className="btn btn-outline btn-xs" onClick={() => update({ start: Math.min(current, form.end - 1) })}>Set start = playhead</button>
               <button className="btn btn-outline btn-xs" onClick={() => update({ end: Math.max(current, form.start + 1) })}>Set end = playhead</button>
             </div>

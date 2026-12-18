@@ -48,7 +48,7 @@ export function StatusBadge({ status, className = '' }) {
 export function PageHeader({ title, subtitle, actions, crumbs }) {
   return (
     <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div>
+      <div className="min-w-0">
         {crumbs && (
           <div className="breadcrumbs mb-1 text-xs text-base-content/60">
             <ul>{crumbs.map((c, i) => <li key={i}>{c.to ? <Link to={c.to}>{c.label}</Link> : c.label}</li>)}</ul>

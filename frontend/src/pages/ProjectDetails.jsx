@@ -78,7 +78,7 @@ function SettingsPanel({ project, onStart, busy, caps }) {
       {aiDown && <div className="alert alert-warning mt-3 py-2 text-xs">AI service is not reachable. Start it (ai-service → uvicorn) before analysing; transcription will fail otherwise.</div>}
       <div className="mt-3 flex flex-wrap gap-2">
         <button className="btn btn-primary btn-sm" disabled={!canRun || busy} onClick={() => onStart(form, 'analyze')}>{busy ? <Spinner /> : <Play size={14} />} {project.hasTranscript ? 'Re-run full analysis' : 'Analyse video'}</button>
-        {project.hasTranscript && <button className="btn btn-outline btn-sm" disabled={!canRun || busy} onClick={() => onStart(form, 'regenerate')}><RefreshCw size={14} /> Regenerate clips (reuse transcript)</button>}
+        {project.hasTranscript && <button className="btn btn-outline btn-sm h-auto min-h-8 max-w-full py-1" disabled={!canRun || busy} onClick={() => onStart(form, 'regenerate')}><RefreshCw size={14} /> Regenerate clips (reuse transcript)</button>}
       </div>
       <p className="mt-2 text-xs text-base-content/60">Transcription runs on CPU; expect roughly 0.2–0.5× real time with the small model. Highlight selection is heuristic (not human-level understanding).</p>
     </div>
@@ -242,7 +242,7 @@ export default function ProjectDetails() {
           <h2 className="text-xl font-semibold">Clips {clips ? `(${clips.length})` : ''}</h2>
           {project.analysis && <span className="badge badge-ghost badge-sm" title={project.analysis.notes}>{project.analysis.method} · {project.analysis.candidateCount} candidates</span>}
           {project.source && (
-            <div className="ml-auto flex items-center gap-1">
+            <div className="ml-auto flex flex-wrap items-center gap-1">
               <input className="input input-bordered input-xs w-20" placeholder="m:ss" value={manual.start} onChange={(e) => setManual({ ...manual, start: e.target.value })} />
               <span className="text-xs">→</span>
               <input className="input input-bordered input-xs w-20" placeholder="m:ss" value={manual.end} onChange={(e) => setManual({ ...manual, end: e.target.value })} />

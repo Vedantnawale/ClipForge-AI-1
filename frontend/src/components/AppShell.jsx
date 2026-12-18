@@ -34,7 +34,7 @@ export function ThemeToggle() {
 
 export function Logo({ className = '' }) {
   return (
-    <Link to="/" className={`flex items-center gap-2 font-bold ${className}`}>
+    <Link to="/" className={`flex items-center gap-2 whitespace-nowrap font-bold ${className}`}>
       <span className="rounded-lg bg-primary/15 p-1.5 text-primary"><Clapperboard size={20} /></span>
       <span>ClipForge <span className="gradient-text">AI</span></span>
     </Link>
@@ -66,16 +66,16 @@ export default function AppShell() {
       <input id="cf-drawer" type="checkbox" className="drawer-toggle" />
       <div className="drawer-content flex min-h-screen flex-col">
         <header className="sticky top-0 z-30 border-b border-base-300 bg-base-100/90 backdrop-blur">
-          <div className="flex h-14 items-center gap-3 px-4">
+          <div className="flex h-14 items-center gap-1 px-2 sm:gap-3 sm:px-4">
             <label htmlFor="cf-drawer" className="btn btn-ghost btn-sm btn-square lg:hidden" aria-label="Open menu"><Menu size={18} /></label>
             <Logo className="lg:hidden" />
-            <div className="ml-auto flex items-center gap-2">
-              <span className={`tooltip tooltip-bottom ${connected ? 'text-success' : 'text-base-content/40'}`} data-tip={connected ? 'Live updates connected' : 'Live updates offline (polling)'}>
+            <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+              <span className={`tooltip tooltip-left ${connected ? 'text-success' : 'text-base-content/40'}`} data-tip={connected ? 'Live updates connected' : 'Live updates offline (polling)'}>
                 {connected ? <Wifi size={16} /> : <WifiOff size={16} />}
               </span>
               <ThemeToggle />
               <div className="dropdown dropdown-end">
-                <div tabIndex={0} role="button" className="btn btn-ghost btn-sm gap-2">
+                <div tabIndex={0} role="button" className="btn btn-ghost btn-sm gap-2 px-1 sm:px-3">
                   <span className="avatar placeholder"><span className="w-7 rounded-full bg-primary text-primary-content text-xs">{(user?.displayName || '?').slice(0, 1).toUpperCase()}</span></span>
                   <span className="hidden sm:inline">{user?.displayName}</span>
                 </div>

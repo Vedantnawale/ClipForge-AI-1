@@ -17,15 +17,15 @@ export default function Landing() {
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-20 border-b border-base-300 bg-base-100/80 backdrop-blur">
-        <div className="page flex items-center justify-between py-3">
+        <div className="page flex items-center justify-between gap-2 py-3">
           <Logo />
-          <div className="flex items-center gap-2">
-            <ThemeToggle />
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            <span className="hidden min-[360px]:inline-flex"><ThemeToggle /></span>
             {user ? (
               <Link to="/app" className="btn btn-primary btn-sm">Open dashboard</Link>
             ) : (
               <>
-                <Link to="/login" className="btn btn-ghost btn-sm">Log in</Link>
+                <Link to="/login" className="btn btn-ghost btn-sm hidden px-2 min-[430px]:inline-flex sm:px-3">Log in</Link>
                 <Link to="/register" className="btn btn-primary btn-sm">Get started</Link>
               </>
             )}
@@ -33,15 +33,15 @@ export default function Landing() {
         </div>
       </header>
 
-      <section className="page pb-16 pt-20 text-center">
-        <span className="badge badge-outline badge-primary mb-4">Local-first · Open-source models · No paid API required</span>
+      <section className="page pb-16 pt-12 text-center sm:pt-20">
+        <span className="badge badge-outline badge-primary mb-4 h-auto max-w-full whitespace-normal px-3 py-1 leading-snug">Local-first · Open-source models · No paid API required</span>
         <h1 className="mx-auto max-w-3xl text-4xl font-extrabold tracking-tight sm:text-6xl">
           Turn long videos into <span className="gradient-text">short clips</span> that keep the original voice.
         </h1>
         <p className="mx-auto mt-5 max-w-2xl text-lg text-base-content/70">
           Upload a 30-minute talk, podcast or tutorial. ClipForge AI transcribes it on your CPU, finds the strongest moments, and renders caption-ready clips in any aspect ratio — in Hindi, Hinglish or English.
         </p>
-        <div className="mt-8 flex justify-center gap-3">
+        <div className="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
           <Link to={user ? '/app/new' : '/register'} className="btn btn-primary btn-lg">Start clipping <ArrowRight size={18} /></Link>
           <a href="#how" className="btn btn-ghost btn-lg">How it works</a>
         </div>
