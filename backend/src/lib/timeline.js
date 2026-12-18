@@ -1,5 +1,5 @@
 import { ProcessingError } from './errors.js';
-import { escapeFilterPath, framedChain, encodingArgs, keyframeExpr } from './ffmpeg.js';
+import { escapeFilterPath, framedChain, encodingArgs, keyframeExpr, lookFilters } from './ffmpeg.js';
 
 /**
  * Timeline (composition) rendering: one FFmpeg command for the whole edit.
@@ -253,7 +253,7 @@ export function overlayEffectFilters(o, { start, dur, ox, oy, ow, oh, W, H, whol
  * @param {string[]} p.inputs file paths, index = inputIndex (each item has its own input; seeks are done with -ss on the input)
  * @param {{ss:number,t:number}[]} p.inputRanges per input seek + length (seconds)
  */
-export function buildCompositionArgs({ output, width, height, fps = 30, items, transitions = [], overlays = [], audio = [], zooms = [], progressBar = null, audioFx = null, inputs, inputRanges, fadeIn = 0, fadeOut = 0, assPath, format = 'mp4', fast = false, preset = 'veryfast', crf = 23 }) {
+export function buildCompositionArgs({ output, width, height, fps = 30, items, transitions = [], overlays = [], audio = [], zooms = [], progressBar = null, audioFx = null, look = null, inputs, inputRanges, fadeIn = 0, fadeOut = 0, assPath, format = 'mp4', fast = false, preset = 'veryfast', crf = 23 }) {
   if (!items?.length) throw new ProcessingError('The timeline has no video items', { code: 'EMPTY_TIMELINE' });
   if (!(width > 0 && height > 0)) throw new ProcessingError('Output size unknown', { code: 'BAD_SIZE' });
   const W = even(width), H = even(height);
@@ -306,6 +306,10 @@ export function buildCompositionArgs({ output, width, height, fps = 30, items, t
     parts.push(`${vcur}scale=w='iw*${z}':h='ih*${z}':eval=frame,crop=${W}:${H}:(iw-${W})*${ZOOM_ORIGIN.x}:(ih-${H})*${ZOOM_ORIGIN.y}[vz]`);
     vcur = '[vz]';
   }
+
+  // --- studio look: on the framed picture only, so overlays, titles and captions keep their own colours ---
+  const lookChain = lookFilters(look, W, H);
+  if (lookChain.length) { parts.push(`${vcur}${lookChain.join(',')}[vlook]`); vcur = '[vlook]'; }
 
   // --- overlays (picture in picture) ---
   const mixInputs = [];

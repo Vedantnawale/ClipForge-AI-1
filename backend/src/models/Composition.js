@@ -219,6 +219,8 @@ const compositionSchema = new mongoose.Schema(
     /** A bar that fills across the frame as the video plays. */
     // on by default for a clip's own timeline (thin yellow bar at the bottom); off for a multi-clip timeline
     progressBar: { enabled: { type: Boolean, default() { return Boolean(this.clip); } }, color: { type: String, default: '#FFD400' }, position: { type: String, enum: ['top', 'bottom'], default: 'bottom' }, height: { type: Number, default: 0.004 } },
+    /** Studio look on export: colour grade, sharpening and a soft light on the person. */
+    look: { enabled: { type: Boolean, default: false }, amount: { type: Number, default: 0.6 }, faceLight: { type: Number, default: 0.6 }, lightX: { type: Number, default: 0.5 }, lightY: { type: Number, default: 0.36 } },
     /** Audio clean-up on export: music ducks under the voice, even loudness, hiss reduction. */
     audioFx: { ducking: { type: Boolean, default: false }, duckAmount: { type: Number, default: 0.6 }, normalize: { type: Boolean, default: false }, denoise: { type: Boolean, default: false } },
     /** Incremented on every change; previews and exports record the version they rendered. */
@@ -256,6 +258,7 @@ compositionSchema.methods.toPublic = function toPublic() {
     fadeOut: this.fadeOut,
     progressBar: o.progressBar || { enabled: Boolean(o.clip), color: '#FFD400', position: 'bottom', height: 0.004 },
     audioFx: o.audioFx || { ducking: false, duckAmount: 0.6, normalize: false, denoise: false },
+    look: o.look || { enabled: false, amount: 0.6, faceLight: 0.6, lightX: 0.5, lightY: 0.36 },
     version: this.version,
     preview: { status: preview.status === 'ready' && preview.version !== this.version ? 'stale' : preview.status || 'none', error: preview.error || null, renderedAt: preview.renderedAt || null, version: preview.version || null, ready: preview.status === 'ready' },
     createdAt: this.createdAt,

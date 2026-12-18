@@ -87,10 +87,12 @@ export function computeFrame(source, { aspectRatio = 'source', focusX = 0.5, foc
   }
   cw = even(cw); ch = even(ch);
   cx = Math.max(0, Math.min(sw - cw, cx)); cy = Math.max(0, Math.min(sh - ch, cy));
-  const shortSides = { '480p': 480, '720p': 720, '1080p': 1080 };
+  const shortSides = { '480p': 480, '720p': 720, '1080p': 1080, '2160p': 2160 };
   let ow = cw, oh = ch;
   const target = shortSides[resolution];
-  if (target) { const scale = Math.min(1, target / Math.min(cw, ch)); ow = even(cw * scale); oh = even(ch * scale); }
+  if (target) { const scale = resolution === '2160p' ? target / Math.min(cw, ch) : Math.min(1, target / Math.min(cw, ch)); ow = even(cw * scale); oh = even(ch * scale); }
+  // 4K is always scaled up to the exact size for the shape, as on the server
+  if (resolution === '2160p') { const r = RATIOS[aspectRatio] || cw / ch; if (cw <= ch) { ow = 2160; oh = even(2160 / r); } else { oh = 2160; ow = even(2160 * r); } }
   return { crop: { w: cw, h: ch, x: cx, y: cy }, width: ow, height: oh, needsCrop: cw !== sw || ch !== sh };
 }
 

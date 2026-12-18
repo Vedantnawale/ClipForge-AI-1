@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import { AudioLines, Captions as CaptionsIcon, ChevronLeft, ChevronRight, Copy, CopyCheck, Download, Frame, Gauge, ImageDown, LayoutTemplate, Move, MoveHorizontal, MoveVertical, Pause, Play, Plus, Redo2, RefreshCw, Replace, Save, ScanFace, Search, SkipBack, Trash2, Undo2, UploadCloud, ZoomIn } from 'lucide-react';
+import { AudioLines, Captions as CaptionsIcon, ChevronLeft, ChevronRight, Copy, CopyCheck, Download, Frame, Gauge, ImageDown, LayoutTemplate, Move, MoveHorizontal, MoveVertical, Pause, Play, Plus, Redo2, RefreshCw, Replace, Save, ScanFace, Search, SkipBack, Sparkles, Trash2, Undo2, UploadCloud, ZoomIn } from 'lucide-react';
 import { clipsApi, metaApi, projectsApi, exportsApi, compositionsApi, assetsApi, errorMessage } from '../api/client.js';
 import { toast } from '../store/uiSlice.js';
 import { useRealtimeEvent } from '../realtime/useRealtime.js';
@@ -349,7 +349,7 @@ export default function ClipEditor() {
       if (extras && (extrasDirty || r.composition)) {
         // the clip PATCH keeps the timeline's range / settings in step; put our overlays, music and sfx on that fresh copy and save it
         const synced = r.composition || extras;
-        const merged = { ...synced, progressBar: extras.progressBar, audioFx: extras.audioFx, video: synced.video.map((v) => { const mine = extras.video.find((x) => x.id === v.id); return mine ? { ...v, overlays: mine.overlays || [], music: mine.music || [], sfx: mine.sfx || [], texts: mine.texts || [], zooms: mine.zooms || [], cuts: mine.cuts || [] } : v; }) };
+        const merged = { ...synced, progressBar: extras.progressBar, audioFx: extras.audioFx, look: extras.look, video: synced.video.map((v) => { const mine = extras.video.find((x) => x.id === v.id); return mine ? { ...v, overlays: mine.overlays || [], music: mine.music || [], sfx: mine.sfx || [], texts: mine.texts || [], zooms: mine.zooms || [], cuts: mine.cuts || [] } : v; }) };
         if (extrasDirty) { const saved = await compositionsApi.update(merged.id, toPatch(merged)); setExtras(saved.composition); } else setExtras(merged);
         setExtrasDirty(false);
       }
@@ -563,6 +563,7 @@ export default function ClipEditor() {
   const zoomNow = extrasItem ? zoomAt(extrasItem.zooms, relNow, duration) : 1;
   const bar = extras?.progressBar;
   const fx = extras?.audioFx || {};
+  const look = { enabled: false, amount: 0.6, faceLight: 0.6, lightX: 0.5, lightY: 0.36, ...(extras?.look || {}) };
   const hasMusic = Boolean(extrasItem?.music?.length);
   const setComp = (patch, label) => changeExtras({ ...extras, ...patch }, label);
   const assetKind = (id) => assets.find((a) => a.id === id)?.kind;
@@ -616,7 +617,11 @@ export default function ClipEditor() {
               {extrasItem && [...(extrasItem.music || []), ...(extrasItem.sfx || [])].map((x) => <AttachmentAudio key={x.id} item={relCuts.length ? { ...x, at: cutTime(cutItem, x.at || 0) } : x} rel={relCuts.length ? outNow : relNow} playing={playing} clipDur={finalDur} />)}
               {/* punch-in zoom: the picture moves closer around the same point the export zooms to */}
               <div style={{ transform: zoomNow > 1.0005 ? `scale(${zoomNow})` : undefined, transformOrigin: `${ZOOM_ORIGIN.x * 100}% ${ZOOM_ORIGIN.y * 100}%` }} data-testid="preview-zoom" data-zoom={zoomNow.toFixed(3)}>
-                <LayoutCanvas videoRef={videoRef} layout={layout} displayWidth={layout.width * previewScale} displayHeight={layout.height * previewScale} sourceWidth={source.width} />
+                {/* studio look: a close match of the export's grade and light, drawn with CSS */}
+                <div className="relative" data-testid="preview-look" data-look={look.enabled ? 'on' : 'off'} style={look.enabled ? { filter: `contrast(${(1 + 0.12 * look.amount).toFixed(3)}) saturate(${(1 + 0.22 * look.amount).toFixed(3)}) brightness(${(1 + 0.06 * look.faceLight).toFixed(3)})` } : undefined}>
+                  <LayoutCanvas videoRef={videoRef} layout={layout} displayWidth={layout.width * previewScale} displayHeight={layout.height * previewScale} sourceWidth={source.width} />
+                  {look.enabled && look.faceLight > 0 && <div className="pointer-events-none absolute inset-0" style={{ background: `radial-gradient(ellipse 85% 60% at ${look.lightX * 100}% ${look.lightY * 100}%, rgba(0,0,0,0) 35%, rgba(0,0,0,${(0.75 * look.faceLight).toFixed(2)}) 100%)` }} />}
+                </div>
               </div>
               {/* overlays sit under the captions, as in the export (captions are burned last) */}
               {liveOverlays.map((o) => <OverlayVideo key={o.id} overlay={o} rel={relNow} clipDur={duration} playing={playing} selected={extrasSub?.id === o.id} image={assetKind(o.asset) === 'image'} />)}
@@ -916,11 +921,29 @@ export default function ClipEditor() {
 
           <div className="card-surface p-4" data-testid="export-settings">
             <h2 className="mb-1 font-semibold">Export settings</h2>
+            {extras && (
+              <div className="mt-2 border-t border-base-300 pt-2" data-testid="look-fx">
+                <div className="flex items-center gap-1.5 pb-1 text-sm font-medium"><Sparkles size={14} /> Studio look</div>
+                <label className="label cursor-pointer justify-start gap-2 py-1"><input type="checkbox" className="toggle toggle-primary toggle-sm" checked={look.enabled} onChange={(e) => setComp({ look: { ...look, enabled: e.target.checked } }, 'look')} /><span className="label-text">Sharper picture, richer colour and light on the person</span></label>
+                {look.enabled && (
+                  <>
+                    <Field label={`Light on the person: ${Math.round(look.faceLight * 100)}%`}><input type="range" min="0" max="1" step="0.05" className="range range-xs" value={look.faceLight} onChange={(e) => setComp({ look: { ...look, faceLight: Number(e.target.value) } }, 'look')} /></Field>
+                    <Field label={`Sharpness and colour: ${Math.round(look.amount * 100)}%`}><input type="range" min="0" max="1" step="0.05" className="range range-xs" value={look.amount} onChange={(e) => setComp({ look: { ...look, amount: Number(e.target.value) } }, 'look')} /></Field>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Field label="Light: left / right"><input type="range" min="0" max="1" step="0.02" className="range range-xs" value={look.lightX} onChange={(e) => setComp({ look: { ...look, lightX: Number(e.target.value) } }, 'look')} /></Field>
+                      <Field label="Light: up / down"><input type="range" min="0" max="1" step="0.02" className="range range-xs" value={look.lightY} onChange={(e) => setComp({ look: { ...look, lightY: Number(e.target.value) } }, 'look')} /></Field>
+                    </div>
+                    <p className="text-[11px] text-base-content/50">The preview shows the colour and the light closely; the extra sharpness only shows in the export. The light stays where you put it, it does not follow a moving face.</p>
+                  </>
+                )}
+              </div>
+            )}
             <Group label="Where is it going?"><ExportPresets editor={form.editor} onApply={(set) => updateEditor(set)} /></Group>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <Field label="Resolution"><select className="select select-bordered select-sm w-full" value={form.editor.resolution} onChange={(e) => updateEditor({ resolution: e.target.value })}>{['source', '480p', '720p', '1080p'].map((r) => <option key={r} value={r}>{r}</option>)}</select></Field>
+              <Field label="Resolution"><select className="select select-bordered select-sm w-full" value={form.editor.resolution} onChange={(e) => updateEditor({ resolution: e.target.value })}>{['source', '480p', '720p', '1080p', '2160p'].map((r) => <option key={r} value={r}>{r === '2160p' ? '4K (2160p)' : r}</option>)}</select></Field>
               <Field label="Format"><select className="select select-bordered select-sm w-full" value={form.editor.format} onChange={(e) => updateEditor({ format: e.target.value })}>{(caps?.formats || ['mp4']).map((f) => <option key={f} value={f}>{f}</option>)}</select></Field>
             </div>
+            {form.editor.resolution === '2160p' && <p className="mt-1 text-[11px] text-warning" data-testid="note-4k">4K scales the picture up from the source ({source.width}×{source.height}), so the file is bigger and the export is several times slower, but it cannot add detail the source does not have.</p>}
             <button type="button" className="btn btn-outline btn-xs mt-2" onClick={applyExportToAll} disabled={batch} title="Copy the shape, resolution and format to every other clip of this project">{batch ? <Spinner /> : <CopyCheck size={12} />} Use these settings on all clips</button>
           </div>
 

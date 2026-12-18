@@ -105,7 +105,7 @@ export function isExtended(comp) {
   const extraVideo = comp.video.some((v) => !(v.kind === 'clip' && own && String(v.clip) === own)) || comp.video.length !== 1;
   const counts = attachmentCounts(comp);
   // titles, punch-in zooms, cut-out pauses, the progress bar and the audio clean-up are all drawn by the timeline renderer too
-  const more = comp.video.some((v) => (v.texts || []).length || (v.zooms || []).length || (v.cuts || []).length) || Boolean(comp.progressBar?.enabled) || Boolean(comp.audioFx?.normalize || comp.audioFx?.denoise);
+  const more = comp.video.some((v) => (v.texts || []).length || (v.zooms || []).length || (v.cuts || []).length) || Boolean(comp.progressBar?.enabled) || Boolean(comp.audioFx?.normalize || comp.audioFx?.denoise) || Boolean(comp.look?.enabled);
   return extraVideo || more || counts.overlays > 0 || counts.audio > 0 || comp.transitions.length > 0 || comp.fadeIn > 0 || comp.fadeOut > 0;
 }
 
@@ -212,6 +212,7 @@ export function applyEdit(comp, body) {
   if (body.captionStyle) comp.captionStyle = { ...plain(comp.captionStyle), ...body.captionStyle };
   if (body.progressBar) comp.progressBar = { ...plain(comp.progressBar), ...body.progressBar };
   if (body.audioFx) comp.audioFx = { ...plain(comp.audioFx), ...body.audioFx };
+  if (body.look) comp.look = { ...plain(comp.look), ...body.look };
   comp.version += 1;
   return comp;
 }
@@ -321,7 +322,7 @@ export async function resolveForRender(comp, project, { resolution } = {}) {
   }
   const texts = placed.texts.filter((t) => t.start < duration && String(t.text || '').trim()).map((t) => ({ ...t, end: Math.min(duration, t.start + itemDuration(t)) }));
   const zooms = placed.zooms.filter((z) => z.start < duration).map((z) => ({ start: z.start, in: 0, out: Math.min(itemDuration(z), duration - z.start), amount: z.amount ?? 0.15 }));
-  return { width, height, inputs, inputRanges, items, overlays, audio, captions: shownCaptions, texts, zooms, progressBar: c.progressBar || null, audioFx: c.audioFx || null, positions, duration, transitions: c.transitions, fadeIn: c.fadeIn, fadeOut: c.fadeOut, captionStyle: plain(comp.captionStyle), captionsEnabled: c.captionsEnabled, format: c.format };
+  return { width, height, inputs, inputRanges, items, overlays, audio, captions: shownCaptions, texts, zooms, progressBar: c.progressBar || null, audioFx: c.audioFx || null, look: c.look?.enabled ? plain(c.look) : null, positions, duration, transitions: c.transitions, fadeIn: c.fadeIn, fadeOut: c.fadeOut, captionStyle: plain(comp.captionStyle), captionsEnabled: c.captionsEnabled, format: c.format };
 }
 
 export async function startCompositionPreview(comp) {

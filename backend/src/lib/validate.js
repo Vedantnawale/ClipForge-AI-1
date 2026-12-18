@@ -22,7 +22,7 @@ export function assertObjectId(id, label = 'id') {
 export const ASPECT_RATIOS = ['9:16', '16:9', '1:1', '4:5', 'source'];
 export const LANGUAGE_MODES = ['auto', 'hi', 'hinglish', 'en'];
 export const TRANSCRIPT_DISPLAY = ['auto', 'original', 'romanized'];
-export const RESOLUTIONS = ['source', '480p', '720p', '1080p'];
+export const RESOLUTIONS = ['source', '480p', '720p', '1080p', '2160p'];
 export const FORMATS = ['mp4', 'webm'];
 export const CAPTION_POSITIONS = ['bottom', 'center', 'top'];
 export const LAYOUTS = ['fill', 'split', 'three', 'screenshare', 'fit'];
@@ -183,6 +183,18 @@ export const progressBarSchema = z.object({
   height: z.number().min(0.004).max(0.05).default(0.004),
 });
 
+/** Studio look: a colour grade, sharpening and a soft light on the person (the frame edges go darker). */
+export const lookSchema = z.object({
+  enabled: z.boolean().default(false),
+  /** Strength of the grade and sharpening, 0..1. */
+  amount: z.number().min(0).max(1).default(0.6),
+  /** Strength of the light on the person, 0..1. */
+  faceLight: z.number().min(0).max(1).default(0.6),
+  /** Centre of the light, as a fraction of the frame. */
+  lightX: z.number().min(0).max(1).default(0.5),
+  lightY: z.number().min(0).max(1).default(0.36),
+});
+
 export const audioFxSchema = z.object({
   /** Music turns itself down while someone speaks. */
   ducking: z.boolean().default(false),
@@ -282,4 +294,5 @@ export const compositionSchema = z.object({
   fadeOut: z.number().min(0).max(10),
   progressBar: progressBarSchema,
   audioFx: audioFxSchema,
+  look: lookSchema,
 });

@@ -48,7 +48,7 @@ async function renderComposition({ job, comp, project, outKey, resolution, fast,
     await storage.ensureDir(outKey);
     const { args, duration } = buildCompositionArgs({
       output: storage.resolve(outKey), width: plan.width, height: plan.height,
-      items: plan.items, transitions: plan.transitions, overlays: plan.overlays, audio: plan.audio, zooms: plan.zooms, progressBar: plan.progressBar, audioFx: plan.audioFx,
+      items: plan.items, transitions: plan.transitions, overlays: plan.overlays, audio: plan.audio, zooms: plan.zooms, progressBar: plan.progressBar, audioFx: plan.audioFx, look: plan.look,
       inputs: plan.inputs, inputRanges: plan.inputRanges, fadeIn: plan.fadeIn, fadeOut: plan.fadeOut,
       assPath, format: fast ? 'mp4' : plan.format, fast,
     });

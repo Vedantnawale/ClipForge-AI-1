@@ -322,7 +322,9 @@ describe('clip timelines', () => {
 
     const got = await agent.get(`/api/v1/clips/${clip.id}`);
     assert.equal(got.body.composition.id, comp.id);
-    assert.equal(got.body.composition.extended, false);
+    // a clip's own timeline starts with the progress bar on, which the timeline renderer draws
+    assert.equal(got.body.composition.extended, true);
+    assert.equal(got.body.composition.progressBar.enabled, true);
 
     // clip range + output settings flow into the timeline
     const patched = await agent.patch(`/api/v1/clips/${clip.id}`).send({ start: 0.5, end: 3.0, editor: { aspectRatio: '1:1', resolution: '480p' } });

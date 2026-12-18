@@ -2,8 +2,8 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { keepRanges, keptDuration, cutTime, placeAttachments, buildCompositionArgs } from '../src/lib/timeline.js';
 import { buildAss, buildTextEvents, safeFont } from '../src/lib/captions.js';
-import { peaksFromPcm, buildRenderArgs, buildProxyArgs } from '../src/lib/ffmpeg.js';
-import { videoItemSchema, compositionSchema, captionStyleSchema } from '../src/lib/validate.js';
+import { peaksFromPcm, buildRenderArgs, buildProxyArgs, computeFrame, lookFilters } from '../src/lib/ffmpeg.js';
+import { videoItemSchema, compositionSchema, captionStyleSchema, lookSchema } from '../src/lib/validate.js';
 import { assetExtension, isImageExtension } from '../src/lib/magic.js';
 import { hasEmoji, titleMetrics, titleHtml } from '../src/lib/titleImage.js';
 import { soundKey, suggest, checkWords, isSuspect } from '../src/lib/spelling.js';
@@ -244,5 +244,36 @@ describe('analytics helpers', () => {
   test('spread gives the middle, the 95% mark and the largest', () => {
     assert.deepEqual(spread([5, 1, 3, 2, 4]), { count: 5, median: 3, p95: 5, max: 5 });
     assert.deepEqual(spread([]), { count: 0, median: 0, p95: 0, max: 0 });
+  });
+});
+
+describe('4K and the studio look', () => {
+  const src = { width: 1920, height: 1080 };
+  test('4K scales a 9:16 crop up to exactly 2160x3840; other sizes never upscale', () => {
+    const k = computeFrame(src, { aspectRatio: '9:16', resolution: '2160p' });
+    assert.deepEqual([k.width, k.height], [2160, 3840]);
+    const wide = computeFrame(src, { aspectRatio: '16:9', resolution: '2160p' });
+    assert.deepEqual([wide.width, wide.height], [3840, 2160]);
+    const hd = computeFrame(src, { aspectRatio: '9:16', resolution: '1080p' });
+    assert.deepEqual([hd.width, hd.height], [608, 1080]);
+  });
+  test('the look is off by default and builds no filters', () => {
+    assert.equal(lookSchema.parse({}).enabled, false);
+    assert.deepEqual(lookFilters(null, 720, 1280), []);
+    assert.deepEqual(lookFilters({ enabled: false, amount: 1, faceLight: 1 }, 720, 1280), []);
+  });
+  test('the look grades, sharpens and lights the chosen point', () => {
+    const f = lookFilters({ enabled: true, amount: 0.5, faceLight: 1, lightX: 0.4, lightY: 0.3 }, 2160, 3840);
+    assert.ok(f.some((x) => x.startsWith('eq=contrast=1.060:saturation=1.110')));
+    assert.ok(f.some((x) => x.startsWith('unsharp=7:7:')));
+    assert.ok(f.includes('vignette=angle=0.750:x0=w*0.400:y0=h*0.300:aspect=0.5625'));
+    const lightOnly = lookFilters({ enabled: true, amount: 0, faceLight: 0.5 }, 720, 1280);
+    assert.ok(!lightOnly.some((x) => x.startsWith('unsharp')) && lightOnly.some((x) => x.startsWith('vignette')));
+  });
+  test('the timeline render applies the look to the picture before overlays', () => {
+    const base = { items: [item('a', 10)], overlays: [{ inputIndex: 1, in: 0, out: 4, start: 1, box: { x: 0, y: 0, w: 0.3, h: 0.1 }, hasAudio: false, muted: true }], inputs: ['a.mp4', 'logo.png'], inputRanges: [{ ss: 0, t: 10 }, { ss: 0, t: 4, loop: true }] };
+    const on = graph({ ...base, look: { enabled: true, amount: 0.6, faceLight: 0.6 } }).fc;
+    assert.ok(on.includes('[vlook]') && on.indexOf('vignette=') < on.indexOf('overlay='));
+    assert.ok(!graph(base).fc.includes('vlook'));
   });
 });

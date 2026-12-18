@@ -27,7 +27,7 @@ import OverlayVideo from './OverlayVideo.jsx';
  * overlays, fades), and Export renders the full-quality file.
  */
 const FORMAT_OPTIONS = ['mp4', 'webm'];
-const RESOLUTIONS = ['480p', '720p', '1080p'];
+const RESOLUTIONS = ['480p', '720p', '1080p', '2160p'];
 const RATIOS = ['9:16', '16:9', '1:1', '4:5'];
 const DEFAULT_SOURCE_RANGE = 10;
 
@@ -382,7 +382,7 @@ const TimelineEditor = forwardRef(function TimelineEditor({ compositionId, embed
             <h2 className="mb-2 font-semibold">Output</h2>
             <div className="grid grid-cols-2 gap-2">
               <Field label="Aspect ratio"><select className="select select-bordered select-xs w-full" value={comp.aspectRatio} onChange={(e) => setField({ aspectRatio: e.target.value })}>{RATIOS.map((r) => <option key={r} value={r}>{r}</option>)}</select></Field>
-              <Field label="Resolution"><select className="select select-bordered select-xs w-full" value={comp.resolution} onChange={(e) => setField({ resolution: e.target.value })}>{RESOLUTIONS.map((r) => <option key={r} value={r}>{r}</option>)}</select></Field>
+              <Field label="Resolution"><select className="select select-bordered select-xs w-full" value={comp.resolution} onChange={(e) => setField({ resolution: e.target.value })}>{RESOLUTIONS.map((r) => <option key={r} value={r}>{r === '2160p' ? '4K (2160p)' : r}</option>)}</select></Field>
               <Field label="Format"><select className="select select-bordered select-xs w-full" value={comp.format} onChange={(e) => setField({ format: e.target.value })}>{FORMAT_OPTIONS.map((r) => <option key={r} value={r}>{r}</option>)}</select></Field>
               <Field label="Captions"><label className="label cursor-pointer justify-start gap-2 py-1"><input type="checkbox" className="checkbox checkbox-xs" checked={comp.captionsEnabled} onChange={(e) => setField({ captionsEnabled: e.target.checked })} /><span className="label-text text-xs">Burn in (clip items)</span></label></Field>
               <Field label={`Fade in ${(comp.fadeIn || 0).toFixed(1)}s`}><input type="range" className="range range-xs" min="0" max="3" step="0.1" value={comp.fadeIn || 0} onChange={(e) => setField({ fadeIn: Number(e.target.value) })} /></Field>

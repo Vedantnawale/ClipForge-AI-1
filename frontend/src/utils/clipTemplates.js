@@ -31,6 +31,7 @@ export function makeTemplate(name, { projectId, form, comp, item }) {
     overlays: copy(item.overlays), music: copy(item.music), sfx: copy(item.sfx), texts: copy(item.texts), zooms: copy(item.zooms),
     progressBar: comp.progressBar ? { ...comp.progressBar } : null,
     audioFx: comp.audioFx ? { ...comp.audioFx } : null,
+    look: comp.look ? { ...comp.look } : null,
   };
 }
 
@@ -59,7 +60,7 @@ export function applyTemplate(tpl, { projectId, clipDur, comp, item }) {
   return {
     editor: tpl.editor || {},
     layout: tpl.layout || null,
-    comp: { ...comp, video: comp.video.map((v) => (v.id === item.id ? next : v)), progressBar: tpl.progressBar || comp.progressBar, audioFx: tpl.audioFx || comp.audioFx },
+    comp: { ...comp, video: comp.video.map((v) => (v.id === item.id ? next : v)), progressBar: tpl.progressBar || comp.progressBar, audioFx: tpl.audioFx || comp.audioFx, look: tpl.look || comp.look },
     skipped,
   };
 }

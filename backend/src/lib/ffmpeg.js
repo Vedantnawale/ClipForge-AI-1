@@ -264,15 +264,39 @@ export function computeFrame(source, { aspectRatio = 'source', focusX = 0.5, foc
   cw = even(cw); ch = even(ch);
   cx = Math.max(0, Math.min(sw - cw, cx)); cy = Math.max(0, Math.min(sh - ch, cy));
 
-  const shortSides = { '480p': 480, '720p': 720, '1080p': 1080 };
+  const shortSides = { '480p': 480, '720p': 720, '1080p': 1080, '2160p': 2160 };
   let ow = cw, oh = ch;
   const target = shortSides[resolution];
   if (target) {
     const short = Math.min(cw, ch);
-    const scale = Math.min(1, target / short); // never upscale
+    // never upscale, except for 4K: nearly every source is smaller, so 4K is always an upscale to the full size
+    const scale = resolution === '2160p' ? target / short : Math.min(1, target / short);
     ow = even(cw * scale); oh = even(ch * scale);
+    // 4K lands on the exact size for the shape (2160×3840 for 9:16), whatever rounding the crop had
+    if (resolution === '2160p') { const r = RATIOS[aspectRatio] || cw / ch; if (cw <= ch) { ow = target; oh = even(target / r); } else { oh = target; ow = even(target * r); } }
   }
   return { crop: { w: cw, h: ch, x: cx, y: cy }, width: ow, height: oh, needsCrop: cw !== sw || ch !== sh };
+}
+
+/**
+ * Studio look filters for a finished W×H frame: light noise smoothing, a colour
+ * grade, sharpening, and a vignette centred on the person so the face reads as
+ * lit and the edges fall darker. Returns [] when the look is off.
+ */
+export function lookFilters(look, width, height) {
+  if (!look?.enabled) return [];
+  const a = clamp01(look.amount ?? 0.6), f = clamp01(look.faceLight ?? 0.6);
+  const x = clamp01(look.lightX ?? 0.5), y = clamp01(look.lightY ?? 0.36);
+  const out = [];
+  if (a > 0) {
+    const big = Math.min(width, height) >= 1440;
+    out.push('hqdn3d=1.5:1.5:4:4');
+    out.push(`eq=contrast=${(1 + 0.12 * a).toFixed(3)}:saturation=${(1 + 0.22 * a).toFixed(3)}:gamma=${(1 + 0.08 * f).toFixed(3)}`);
+    out.push(`unsharp=${big ? '7:7' : '5:5'}:${(1.1 * a).toFixed(2)}:5:5:0`);
+  } else if (f > 0) out.push(`eq=gamma=${(1 + 0.08 * f).toFixed(3)}`);
+  // the fall-off follows the frame's shape, so a tall frame does not go black at the bottom
+  if (f > 0) out.push(`vignette=angle=${(0.75 * f).toFixed(3)}:x0=w*${x.toFixed(3)}:y0=h*${y.toFixed(3)}:aspect=${Math.max(0.5, Math.min(2, width / height)).toFixed(4)}`);
+  return out;
 }
 
 function clamp01(n) { return Math.max(0, Math.min(1, Number(n) || 0)); }

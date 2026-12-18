@@ -380,6 +380,7 @@ export function toPatch(comp) {
     fadeIn: comp.fadeIn || 0, fadeOut: comp.fadeOut || 0,
     progressBar: { enabled: Boolean(comp.progressBar?.enabled), color: comp.progressBar?.color || '#FFD400', position: comp.progressBar?.position === 'top' ? 'top' : 'bottom', height: comp.progressBar?.height ?? 0.004 },
     audioFx: { ducking: Boolean(comp.audioFx?.ducking), duckAmount: comp.audioFx?.duckAmount ?? 0.6, normalize: Boolean(comp.audioFx?.normalize), denoise: Boolean(comp.audioFx?.denoise) },
+    look: { enabled: Boolean(comp.look?.enabled), amount: comp.look?.amount ?? 0.6, faceLight: comp.look?.faceLight ?? 0.6, lightX: comp.look?.lightX ?? 0.5, lightY: comp.look?.lightY ?? 0.36 },
   };
 }
 
@@ -389,6 +390,6 @@ export function isExtended(comp) {
   const own = comp.clip || null;
   const extraVideo = comp.video.some((v) => !(v.kind === 'clip' && own && v.clip === own)) || comp.video.length !== 1;
   const counts = attachmentCounts(comp);
-  const more = comp.video.some((v) => (v.texts || []).length || (v.zooms || []).length || (v.cuts || []).length) || Boolean(comp.progressBar?.enabled) || Boolean(comp.audioFx?.normalize || comp.audioFx?.denoise);
+  const more = comp.video.some((v) => (v.texts || []).length || (v.zooms || []).length || (v.cuts || []).length) || Boolean(comp.progressBar?.enabled) || Boolean(comp.audioFx?.normalize || comp.audioFx?.denoise) || Boolean(comp.look?.enabled);
   return extraVideo || more || counts.overlays > 0 || counts.audio > 0 || comp.transitions.length > 0 || (comp.fadeIn || 0) > 0 || (comp.fadeOut || 0) > 0;
 }
