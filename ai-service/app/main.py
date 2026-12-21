@@ -43,7 +43,10 @@ def _start_model_load() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    if settings.preload:
+    if settings.transcribe_engine == "groq":
+        # The local model is only the fallback here: load it on first use instead of holding ~3 GB of RAM.
+        log.info("Transcription engine: Groq (%s); local model '%s' loads only if Groq fails", settings.groq_model, settings.model_size)
+    elif settings.preload:
         log.info("Preloading Whisper model '%s' in the background (WHISPER_PRELOAD=false to disable)", settings.model_size)
         _start_model_load()
     yield

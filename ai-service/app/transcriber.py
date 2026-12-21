@@ -68,6 +68,10 @@ _state = ModelState()
 
 def model_info() -> dict:
     return {
+        "engine": settings.transcribe_engine,
+        "groq_model": settings.groq_model if settings.transcribe_engine == "groq" else None,
+        "groq_key_set": bool(settings.groq_api_key),
+        "groq_fallback_local": settings.groq_fallback_local,
         "model": settings.model_size,
         "device": settings.device,
         "compute_type": settings.compute_type,
@@ -212,7 +216,37 @@ def transcribe_file(
     on_progress=None,
     is_cancelled=None,
 ) -> dict:
-    """Runs transcription and returns {language, language_probability, segments, ...}.
+    """Transcribes with the engine chosen by TRANSCRIBE_ENGINE (local | groq).
+
+    With groq, a failure (missing key, network, quota) falls back to the local model unless
+    GROQ_FALLBACK_LOCAL=false. Cancellation is never turned into a fallback.
+    """
+    if language_mode not in LANGUAGE_MODES:
+        raise ValueError(f"Unsupported language mode '{language_mode}'. Use one of {sorted(LANGUAGE_MODES)}")
+    if settings.transcribe_engine == "groq":
+        from .groq_engine import transcribe_groq
+
+        try:
+            return transcribe_groq(audio_path, language_mode, duration_hint, on_progress, is_cancelled)
+        except (TranscriptionCancelled, FileNotFoundError):
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if not settings.groq_fallback_local:
+                raise
+            log.warning("Groq transcription failed, using the local model: %s", exc)
+            if on_progress:
+                on_progress(0.0, f"Groq failed ({exc}); using the local model")
+    return transcribe_local(audio_path, language_mode, duration_hint, on_progress, is_cancelled)
+
+
+def transcribe_local(
+    audio_path: str,
+    language_mode: str = "auto",
+    duration_hint: Optional[float] = None,
+    on_progress=None,
+    is_cancelled=None,
+) -> dict:
+    """Runs local faster-whisper transcription and returns {language, language_probability, segments, ...}.
 
     Segments are consumed from faster-whisper's generator one at a time so we can
     report progress (segment.end / duration) and stop early on cancellation.

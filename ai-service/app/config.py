@@ -43,6 +43,19 @@ class Settings:
     # Load the Whisper model in the background when the service starts (same as POST /warmup).
     preload: bool = _bool(os.getenv("WHISPER_PRELOAD"), True)
     max_jobs_kept: int = 50
+    # Transcription engine: "local" (faster-whisper on this machine, default) or "groq" (Groq cloud API).
+    transcribe_engine: str = os.getenv("TRANSCRIBE_ENGINE", "local").strip().lower() or "local"
+    groq_api_key: str = os.getenv("GROQ_API_KEY", "").strip()
+    # whisper-large-v3-turbo (default: stable output) or whisper-large-v3 (on Hinglish it sometimes
+    # translates to English or returns garbled text, measured 3 bad runs of 4 on the same clip)
+    groq_model: str = os.getenv("GROQ_MODEL", "whisper-large-v3-turbo").strip() or "whisper-large-v3-turbo"
+    # Seconds of audio per upload (60-780); Groq rejects files over 25 MB (~13 min of 16 kHz WAV).
+    groq_chunk_sec: float = float(os.getenv("GROQ_CHUNK_SEC", "600"))
+    # When Groq fails (no key, network, quota), transcribe with the local model instead of failing the job.
+    groq_fallback_local: bool = _bool(os.getenv("GROQ_FALLBACK_LOCAL"), True)
+    # Hindi/Hinglish/auto: stretches of the Hindi pass below this avg_logprob (usually English speech
+    # garbled into Devanagari) are redone in English. Garbled stretches measured -0.9 to -2.5, good ones -0.1 to -0.6.
+    groq_min_logprob: float = float(os.getenv("GROQ_MIN_LOGPROB", "-0.8"))
 
 
 settings = Settings()

@@ -181,6 +181,10 @@ See [`.env.example`](.env.example) for the full annotated list. Key ones:
 | `MAX_UPLOAD_MB` / `MAX_SOURCE_DURATION_SEC` | 2048 / 7200 | upload limits |
 | `FFMPEG_THREADS` | 2 | threads per render; keep low on small machines |
 | `AI_SERVICE_URL` | `http://127.0.0.1:8001` | |
+| `TRANSCRIBE_ENGINE` | `local` | `local` (faster-whisper on CPU) or `groq` (Groq cloud API: a 14 min video in about 10–30 s instead of ~20 min; the audio is sent to Groq, and needs `GROQ_API_KEY`) |
+| `GROQ_MODEL` | `whisper-large-v3-turbo` | `whisper-large-v3` is also accepted, but on Hinglish it returned English translations or garbled text in 3 of 4 identical requests; turbo gave the same text every time |
+| `GROQ_CHUNK_SEC` / `GROQ_FALLBACK_LOCAL` | 600 / true | audio per upload (Groq's limit is 25 MB); use the local model when Groq fails |
+| `GROQ_MIN_LOGPROB` | -0.8 | Hinglish/Hindi/auto on Groq: transcribed as Hindi first (an English pass translates Hindi speech); stretches Groq scores below this, returns empty, or returns with almost no words (usually English speech garbled into Devanagari) are redone in English |
 | `PROCESSING_CONCURRENCY` / `RENDER_CONCURRENCY` | 1 / 1 | keep at 1 on 8 GB CPU-only boxes |
 | `WORKER_EMBEDDED` | true | run workers inside the API process |
 | `HIGHLIGHT_LLM_PROVIDER` | `none` | `openai-compatible` enables re-ranking via any `/v1/chat/completions` endpoint (e.g. local Ollama) |
