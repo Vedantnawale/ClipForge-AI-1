@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { ASPECT_RATIOS, CAPTION_ANIMATIONS, CAPTION_POSITIONS, FORMATS, LAYOUTS, LAYOUT_CHOICES, RESOLUTIONS } from '../lib/validate.js';
 import { DEFAULT_CAPTION_STYLE } from '../lib/captions.js';
+import { captionDesignFields } from './captionStyleFields.js';
 
 const wordSchema = new mongoose.Schema({ start: Number, end: Number, text: String }, { _id: false });
 
@@ -28,6 +29,7 @@ const captionStyleSchema = new mongoose.Schema(
     uppercase: { type: Boolean },
     maxWordsPerLine: { type: Number, default: DEFAULT_CAPTION_STYLE.maxWordsPerLine },
     font: { type: String },
+    ...captionDesignFields,
   },
   { _id: false },
 );
@@ -43,6 +45,8 @@ const editorSchema = new mongoose.Schema(
     volume: { type: Number, default: 1 },
     resolution: { type: String, enum: RESOLUTIONS, default: '720p' },
     format: { type: String, enum: FORMATS, default: 'mp4' },
+    /** The reel theme (effects, scene, transition, title look), validated by lib/validate.js themeSchema; null = none. */
+    theme: { type: mongoose.Schema.Types.Mixed, default: null },
   },
   { _id: false },
 );

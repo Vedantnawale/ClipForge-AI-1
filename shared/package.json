@@ -1,0 +1,7 @@
+{
+  "name": "clipforge-shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure JavaScript shared by the backend (FFmpeg / libass export) and the frontend (live preview): fonts, caption layout, themes. No dependencies, no I/O."
+}

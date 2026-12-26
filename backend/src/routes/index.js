@@ -10,6 +10,7 @@ import compositions from './compositions.js';
 import assets from './assets.js';
 import track from './track.js';
 import admin from './admin.js';
+import themes from './themes.js';
 
 const api = Router();
 api.use('/auth', auth);
@@ -23,6 +24,7 @@ api.use('/compositions', compositions);
 api.use('/assets', assets);
 api.use('/track', track);
 api.use('/admin', admin);
+api.use('/themes', themes);
 api.get('/', (_req, res) => res.json({ name: 'ClipForge AI API', version: 'v1' }));
 
 export default api;

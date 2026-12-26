@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { ASPECT_RATIOS, FORMATS, RESOLUTIONS, LAYOUTS } from '../lib/validate.js';
 import { TRANSITION_TYPES } from '../lib/timeline.js';
 import { DEFAULT_CAPTION_STYLE } from '../lib/captions.js';
+import { captionDesignFields } from './captionStyleFields.js';
 
 /**
  * A timeline edit: an ordered video track (clips of the project, extra video
@@ -182,6 +183,7 @@ const captionStyleSchema = new mongoose.Schema(
     uppercase: { type: Boolean },
     maxWordsPerLine: { type: Number, default: DEFAULT_CAPTION_STYLE.maxWordsPerLine },
     font: { type: String },
+    ...captionDesignFields,
   },
   { _id: false },
 );
@@ -210,6 +212,8 @@ const compositionSchema = new mongoose.Schema(
     format: { type: String, enum: FORMATS, default: 'mp4' },
     captionsEnabled: { type: Boolean, default: true },
     captionStyle: { type: captionStyleSchema, default: () => ({}) },
+    /** The reel theme (see the clip model); a clip's own timeline copies it from the clip. */
+    theme: { type: mongoose.Schema.Types.Mixed, default: null },
     video: { type: [videoItemSchema], default: [] },
     overlays: { type: [overlaySchema], default: [] },
     audio: { type: [audioTrackSchema], default: [] },
@@ -245,6 +249,7 @@ compositionSchema.methods.toPublic = function toPublic() {
     format: this.format,
     captionsEnabled: this.captionsEnabled,
     captionStyle: o.captionStyle,
+    theme: o.theme || null,
     video: o.video.map((v) => ({
       ...v, clip: v.clip ? String(v.clip) : null, asset: v.asset ? String(v.asset) : null,
       overlays: (v.overlays || []).map((x) => ({ ...x, asset: String(x.asset) })),

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { safeFont, TEXT_DEFAULTS } from './captions.js';
+import { fontFiles } from '../../../shared/fonts.js';
 
 /**
  * Titles that contain emoji are drawn to a PNG and laid over the video as an
@@ -58,12 +59,19 @@ export function titleMetrics(text, height) {
 }
 
 /** The page the browser draws: the title centred in the window on a see-through background. */
-export function titleHtml(text, height, fontName = 'DejaVu Sans') {
+/** @font-face rules that load a bundled family from `fontsDir` (nothing for a font installed on the server). */
+export function fontFaces(family, fontsDir) {
+  if (!fontsDir) return '';
+  return fontFiles(family).map((f) => `@font-face{font-family:"${family}";src:url("${pathToFileURL(path.join(fontsDir, f.file)).href}");font-weight:${f.weight};font-style:${f.italic ? 'italic' : 'normal'}}`).join('\n');
+}
+
+export function titleHtml(text, height, fontName = 'DejaVu Sans', fontsDir = null) {
   const { t, px, box, pad, glow } = titleMetrics(text, height);
   const f = (n) => n.toFixed(2);
   const shadow = box ? 'none' : `0 0 ${f(glow)}px #000, 0 0 ${f(glow)}px #000, 0 0 ${f(Math.max(1, px * 0.05))}px #000`;
   const lines = String(t.text || '').trim().split('\n').map((line, i) => `<div${i && box ? ` style="margin-top:${f(-pad * 0.5)}px"` : ''}><span>${markup(line) || ' '}</span></div>`).join('');
   return `<!doctype html><meta charset="utf-8"><style>
+${fontFaces(safeFont(t.font, fontName), fontsDir)}
 html,body{margin:0;height:100%;background:transparent;overflow:hidden}
 body{display:flex;align-items:center;justify-content:center}
 #t{display:inline-block;text-align:center;white-space:pre;padding:${f(glow * 3)}px;font-size:${f(px)}px;line-height:1.16;font-weight:${t.bold === false ? 400 : 700};font-family:"${safeFont(t.font, fontName)}","DejaVu Sans",Arial,sans-serif;color:${colour(t.color, '#FFFFFF')};text-shadow:${shadow}}
@@ -78,13 +86,13 @@ body{display:flex;align-items:center;justify-content:center}
  * on the frame in pixels (centred on the title's x / y), or null when there
  * is no browser to draw with.
  */
-export async function renderTitleImage(text, video, fontName = 'DejaVu Sans') {
+export async function renderTitleImage(text, video, fontName = 'DejaVu Sans', fontsDir = null) {
   const bin = await findBrowser();
   if (!bin) return null;
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'clipforge-title-'));
   try {
     const page = path.join(dir, 'title.html'), png = path.join(dir, 'title.png');
-    await fsp.writeFile(page, titleHtml(text, video.height, fontName), 'utf8');
+    await fsp.writeFile(page, titleHtml(text, video.height, fontName, fontsDir), 'utf8');
     const url = pathToFileURL(page).href;
     const base = ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--force-device-scale-factor=1', `--user-data-dir=${path.join(dir, 'profile')}`];
     // first pass measures the title, second pass photographs a window of that size

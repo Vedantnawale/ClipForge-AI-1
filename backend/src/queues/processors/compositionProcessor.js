@@ -4,7 +4,9 @@ import { Project, Composition, Export } from '../../models/index.js';
 import { storage, keys } from '../../lib/storage/index.js';
 import { runProcess } from '../../lib/ffmpeg.js';
 import { buildCompositionArgs } from '../../lib/timeline.js';
-import { buildAss } from '../../lib/captions.js';
+import { buildAssLayers } from '../../lib/captions.js';
+import { faceZonesFor } from '../../../../shared/captions/plan.js';
+import { resolveScene } from '../../../../shared/themes/effects.js';
 import { hasEmoji, renderTitleImage } from '../../lib/titleImage.js';
 import { ProcessingError, CancelledError } from '../../lib/errors.js';
 import { romanizeDevanagari } from '../../lib/romanize.js';
@@ -21,14 +23,14 @@ import { logger } from '../../lib/logger.js';
 async function renderComposition({ job, comp, project, outKey, resolution, fast, cancelToken, onProgress }) {
   const plan = await resolveForRender(comp, project, { resolution });
   const assKey = keys.ass(`comp-${comp._id.toString()}-${job._id.toString()}`);
-  let assPath = null;
+  let assPath = null, assBackPath = null;
   const titlePngs = [];
   try {
     const captions = plan.captionsEnabled ? plan.captions : [];
     // titles with emoji are drawn as images so the emoji keep their colours (libass draws them in one colour)
     const assTexts = [];
     for (const t of plan.texts) {
-      const img = hasEmoji(t.text) ? await renderTitleImage(t, { width: plan.width, height: plan.height }, config.CAPTION_FONT).catch((e) => { logger.warn({ err: e.message }, 'Title image failed, using plain text'); return null; }) : null;
+      const img = hasEmoji(t.text) ? await renderTitleImage(t, { width: plan.width, height: plan.height }, config.CAPTION_FONT, config.fontsDir).catch((e) => { logger.warn({ err: e.message }, 'Title image failed, using plain text'); return null; }) : null;
       if (!img) { assTexts.push(t); continue; }
       await storage.ensureDir(assKey);
       const png = `${storage.resolve(assKey)}.title${titlePngs.length}.png`;
@@ -43,12 +45,17 @@ async function renderComposition({ job, comp, project, outKey, resolution, fast,
     if (captions.length || plan.texts.length) {
       await storage.ensureDir(assKey);
       assPath = storage.resolve(assKey);
-      await fsp.writeFile(assPath, buildAss(captions, { width: plan.width, height: plan.height }, plan.captionStyle, config.CAPTION_FONT, plan.texts), 'utf8');
+      const card = resolveScene(plan.theme?.scene).type === 'card';
+      const first = plan.items[0];
+      const faces = card ? [] : faceZonesFor(first?.segments?.[0]?.layout || first?.layout);
+      const { front, back } = buildAssLayers(captions, { width: plan.width, height: plan.height }, plan.captionStyle, config.CAPTION_FONT, plan.texts, { faces, card });
+      await fsp.writeFile(assPath, front, 'utf8');
+      if (back) { assBackPath = `${assPath}.back.ass`; await fsp.writeFile(assBackPath, back, 'utf8'); }
     }
     await storage.ensureDir(outKey);
     const { args, duration } = buildCompositionArgs({
       output: storage.resolve(outKey), width: plan.width, height: plan.height,
-      items: plan.items, transitions: plan.transitions, overlays: plan.overlays, audio: plan.audio, zooms: plan.zooms, progressBar: plan.progressBar, audioFx: plan.audioFx, look: plan.look,
+      items: plan.items, transitions: plan.transitions, overlays: plan.overlays, audio: plan.audio, zooms: plan.zooms, progressBar: plan.progressBar, audioFx: plan.audioFx, look: plan.look, theme: plan.theme, assBackPath, fontsDir: config.fontsDir,
       inputs: plan.inputs, inputRanges: plan.inputRanges, fadeIn: plan.fadeIn, fadeOut: plan.fadeOut,
       assPath, format: fast ? 'mp4' : plan.format, fast,
     });
@@ -62,6 +69,7 @@ async function renderComposition({ job, comp, project, outKey, resolution, fast,
     return { ...plan, duration, sizeBytes: stat.size };
   } finally {
     if (assPath) await storage.remove(assKey).catch((e) => logger.warn({ err: e.message }, 'ASS cleanup failed'));
+    if (assBackPath) await fsp.unlink(assBackPath).catch(() => {});
     for (const png of titlePngs) await fsp.unlink(png).catch(() => {});
   }
 }

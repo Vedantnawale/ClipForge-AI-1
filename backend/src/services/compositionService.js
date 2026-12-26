@@ -70,7 +70,7 @@ export function clipOutputSettings(clip) {
   const e = clip.editor || {};
   return {
     aspectRatio: e.aspectRatio || '9:16', resolution: e.resolution || '720p', format: e.format || 'mp4',
-    captionsEnabled: e.captionsEnabled !== false, captionStyle: plain(e.captionStyle || {}),
+    captionsEnabled: e.captionsEnabled !== false, captionStyle: plain(e.captionStyle || {}), theme: plain(e.theme) || null,
   };
 }
 
@@ -127,6 +127,7 @@ export async function syncClipComposition(clip, { previous } = {}) {
   const out = clipOutputSettings(clip);
   for (const k of ['aspectRatio', 'resolution', 'format', 'captionsEnabled']) if (comp[k] !== out[k]) { comp[k] = out[k]; changed = true; }
   if (JSON.stringify(plain(comp.captionStyle)) !== JSON.stringify(out.captionStyle)) { comp.captionStyle = out.captionStyle; changed = true; }
+  if (JSON.stringify(plain(comp.theme) || null) !== JSON.stringify(out.theme)) { comp.theme = out.theme; comp.markModified('theme'); changed = true; }
   if (previous && (previous.start !== clip.start || previous.end !== clip.end)) {
     for (const v of comp.video) {
       if (v.kind === 'clip' && String(v.clip) === clip._id.toString() && Math.abs(v.in - previous.start) < 0.01 && Math.abs(v.out - previous.end) < 0.01) { v.in = clip.start; v.out = clip.end; changed = true; }
@@ -213,6 +214,7 @@ export function applyEdit(comp, body) {
   if (body.progressBar) comp.progressBar = { ...plain(comp.progressBar), ...body.progressBar };
   if (body.audioFx) comp.audioFx = { ...plain(comp.audioFx), ...body.audioFx };
   if (body.look) comp.look = { ...plain(comp.look), ...body.look };
+  if (body.theme !== undefined) { comp.theme = body.theme; comp.markModified('theme'); }
   comp.version += 1;
   return comp;
 }
@@ -322,7 +324,7 @@ export async function resolveForRender(comp, project, { resolution } = {}) {
   }
   const texts = placed.texts.filter((t) => t.start < duration && String(t.text || '').trim()).map((t) => ({ ...t, end: Math.min(duration, t.start + itemDuration(t)) }));
   const zooms = placed.zooms.filter((z) => z.start < duration).map((z) => ({ start: z.start, in: 0, out: Math.min(itemDuration(z), duration - z.start), amount: z.amount ?? 0.15 }));
-  return { width, height, inputs, inputRanges, items, overlays, audio, captions: shownCaptions, texts, zooms, progressBar: c.progressBar || null, audioFx: c.audioFx || null, look: c.look?.enabled ? plain(c.look) : null, positions, duration, transitions: c.transitions, fadeIn: c.fadeIn, fadeOut: c.fadeOut, captionStyle: plain(comp.captionStyle), captionsEnabled: c.captionsEnabled, format: c.format };
+  return { width, height, inputs, inputRanges, items, overlays, audio, captions: shownCaptions, texts, zooms, progressBar: c.progressBar || null, audioFx: c.audioFx || null, look: c.look?.enabled ? plain(c.look) : null, positions, duration, transitions: c.transitions, fadeIn: c.fadeIn, fadeOut: c.fadeOut, captionStyle: plain(comp.captionStyle), captionsEnabled: c.captionsEnabled, format: c.format, theme: c.theme || null };
 }
 
 export async function startCompositionPreview(comp) {

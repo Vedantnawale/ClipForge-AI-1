@@ -1,6 +1,9 @@
 import { assTime } from './time.js';
 import { ensureWords, groupLines } from './words.js';
 import { overlayEffects, OVERLAY_ZOOM_FROM } from './timeline.js';
+import { CAPTION_ANIMATIONS, ANIMATION_INFO, DEFAULT_CAPTION_STYLE, usesDesignEngine, safeFont } from '../../../shared/captions/style.js';
+import { buildCaptionPlan } from '../../../shared/captions/plan.js';
+import { planToAss, assDocument } from '../../../shared/captions/ass.js';
 
 /**
  * Builds ASS (Advanced SubStation Alpha) subtitle documents for libass.
@@ -15,23 +18,15 @@ import { overlayEffects, OVERLAY_ZOOM_FROM } from './timeline.js';
  *    it without any extra tooling.
  *
  * Times are clip-relative seconds. No watermark/branding is ever added.
+ *
+ * Styles that use the caption design system (a newer animation, or any of its
+ * fields such as letter spacing, an entrance, a gradient…) are laid out by the
+ * shared engine instead (shared/captions): `buildAssLayers` returns their
+ * events, split into the ones in front of the picture and the ones that go
+ * behind the picture card of a "card" scene.
  */
 
-export const CAPTION_ANIMATIONS = ['none', 'karaoke', 'comic', 'pill', 'pop', 'reveal'];
-
-export const ANIMATION_INFO = {
-  none: { label: 'Classic', description: 'Plain subtitles, one line per sentence.' },
-  karaoke: { label: 'Karaoke', description: 'Colour sweeps across each word as it is spoken.' },
-  comic: { label: 'Comic', description: 'Bold uppercase words; the spoken word jumps out in colour.' },
-  pill: { label: 'Pill', description: 'The spoken word sits on a coloured pill.' },
-  pop: { label: 'Pop', description: 'Words pop in one by one with a bounce.' },
-  reveal: { label: 'Reveal', description: 'Words fade in one by one as they are spoken.' },
-};
-
-export const DEFAULT_CAPTION_STYLE = {
-  fontSize: 48, position: 'bottom', background: true, outline: true, fontColor: '#FFFFFF', bold: true,
-  animation: 'karaoke', highlightColor: '#FFD400', uppercase: undefined, maxWordsPerLine: 4,
-};
+export { CAPTION_ANIMATIONS, ANIMATION_INFO, DEFAULT_CAPTION_STYLE, safeFont };
 
 function hexToAss(hex, alpha = '00') {
   // ASS colours are &HAABBGGRR
@@ -54,9 +49,6 @@ function escapeAssText(text) {
 }
 
 const ALIGNMENT = { bottom: 2, center: 5, top: 8 };
-
-/** A font name is used as-is in the ASS style line, so it may only hold letters, digits, spaces and dashes. */
-export const safeFont = (name, fallback) => (typeof name === 'string' && /^[\p{L}\p{N} _-]{1,60}$/u.test(name.trim()) ? name.trim() : fallback);
 
 export const TEXT_DEFAULTS = { x: 0.5, y: 0.2, size: 0.06, color: '#FFFFFF', background: true, bgColor: '#000000', bold: true };
 
@@ -171,6 +163,7 @@ export function buildWordChunks(captions, { maxChars = 26, maxWords = 4 } = {}) 
  * @param {Array} texts title / text overlays to add (see buildTextEvents)
  */
 export function buildAss(captions, video, style = {}, fontName = 'DejaVu Sans', texts = []) {
+  if (usesDesignEngine(style)) return buildAssLayers(captions, video, style, fontName, texts).front;
   const s = { ...DEFAULT_CAPTION_STYLE, ...(style || {}) };
   const captionFont = safeFont(s.font, fontName);
   const extra = buildTextEvents(texts, video, fontName);
@@ -285,6 +278,24 @@ export function buildAss(captions, video, style = {}, fontName = 'DejaVu Sans', 
     }
   }
   return header.concat(events, extra.events).join('\n') + '\n';
+}
+
+/**
+ * Captions (and titles) as libass documents for a render.
+ * Returns `{ front, back }`: `front` is burned over the finished picture,
+ * `back` (null when empty) under the picture card of a "card" scene.
+ * `opts.faces`: bands of the frame that hold a face (see faceZonesFor);
+ * `opts.card`: true when the scene is a card, the only case where lines can go behind.
+ */
+export function buildAssLayers(captions, video, style = {}, fontName = 'DejaVu Sans', texts = [], { faces = [], card = false } = {}) {
+  if (!usesDesignEngine(style)) return { front: buildAss(captions, video, style, fontName, texts), back: null };
+  const extra = buildTextEvents(texts, video, fontName);
+  const plan = buildCaptionPlan(captions, video, card ? style : { ...style, depth: null }, { defaultFont: fontName, faces });
+  const ass = planToAss(plan);
+  return {
+    front: assDocument(video, [...ass.styles, ...extra.styles], [...ass.front, ...extra.events]),
+    back: ass.back.length ? assDocument(video, ass.styles, ass.back) : null,
+  };
 }
 
 export function buildSrt(captions) {

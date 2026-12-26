@@ -239,7 +239,7 @@ router.post('/:clipId/duplicate', asyncHandler(async (req, res) => {
   if (comp) {
     const c = comp.toObject();
     await Composition.create({
-      owner: c.owner, project: c.project, clip: copy._id, title: copy.title, aspectRatio: c.aspectRatio, resolution: c.resolution, format: c.format, captionsEnabled: c.captionsEnabled, captionStyle: c.captionStyle,
+      owner: c.owner, project: c.project, clip: copy._id, title: copy.title, aspectRatio: c.aspectRatio, resolution: c.resolution, format: c.format, captionsEnabled: c.captionsEnabled, captionStyle: c.captionStyle, theme: c.theme || null, look: c.look,
       video: c.video.map((v) => (v.kind === 'clip' && String(v.clip) === clip._id.toString() ? { ...v, clip: copy._id, label: copy.title } : v)),
       transitions: c.transitions, fadeIn: c.fadeIn, fadeOut: c.fadeOut, progressBar: c.progressBar, audioFx: c.audioFx,
     });

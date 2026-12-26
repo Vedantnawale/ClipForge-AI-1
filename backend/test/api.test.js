@@ -353,6 +353,84 @@ describe('clip timelines', () => {
   });
 });
 
+describe('reel themes', () => {
+  let app;
+  before(async () => { await setupDb(); app = await makeApp(); });
+  after(teardownDb);
+
+  test('a theme and a caption design are saved on the clip, follow to its timeline, and render settings carry them', { skip: !redisOk && 'Redis not reachable' }, async () => {
+    const { THEMES, applyTheme } = await import('../../shared/themes/index.js');
+    const { agent } = await registerAgent(app);
+    const { body: { project } } = await agent.post('/api/v1/projects').send({ title: 'Themes' });
+    await agent.post('/api/v1/videos/upload').field('projectId', project.id).attach('video', makeTestVideo({ seconds: 4 }));
+    const clip = (await agent.post(`/api/v1/projects/${project.id}/clips`).send({ start: 0.2, end: 3.2, title: 'A' })).body.clip;
+    const comp = (await agent.post('/api/v1/compositions').send({ projectId: project.id, clipId: clip.id })).body.composition;
+    const captions = [{ start: 0.5, end: 2.5, text: 'hello themed world' }];
+
+    // every built-in theme is accepted exactly as the editor sends it (cleared fields are sent as null)
+    for (const theme of THEMES) {
+      const a = applyTheme(theme);
+      const r = await agent.patch(`/api/v1/clips/${clip.id}`).send({ captions, editor: { captionStyle: a.captionStyle, theme: a.theme } });
+      assert.equal(r.status, 200, `${theme.id}: ${JSON.stringify(r.body)}`);
+      assert.equal(r.body.clip.editor.theme.id, theme.id);
+      assert.equal(r.body.clip.editor.captionStyle.animation, theme.caption.animation);
+      assert.equal(r.body.clip.captions[0].text, 'hello themed world', 'caption text is untouched');
+    }
+    const last = THEMES[THEMES.length - 1];
+    const synced = (await agent.get(`/api/v1/compositions/${comp.id}`)).body.composition;
+    assert.equal(synced.theme.id, last.id, 'the clip timeline follows the clip theme');
+    assert.equal(synced.captionStyle.font, last.caption.font);
+
+    // switching back to a classic look clears the design fields; taking the theme off stores null
+    const { replaceStyle } = await import('../../shared/captions/presets.js');
+    const plain = await agent.patch(`/api/v1/clips/${clip.id}`).send({ editor: { captionStyle: replaceStyle({ animation: 'karaoke', fontSize: 56 }), theme: null } });
+    assert.equal(plain.status, 200, JSON.stringify(plain.body));
+    assert.equal(plain.body.clip.editor.theme, null);
+    assert.ok(plain.body.clip.editor.captionStyle.letterSpacing == null && plain.body.clip.editor.captionStyle.font == null);
+    assert.equal((await agent.get(`/api/v1/compositions/${comp.id}`)).body.composition.theme, null);
+
+    // bad values are refused
+    assert.equal((await agent.patch(`/api/v1/clips/${clip.id}`).send({ editor: { theme: { id: 'x', effects: { grade: 'nope' } } } })).status, 400);
+    assert.equal((await agent.patch(`/api/v1/clips/${clip.id}`).send({ editor: { theme: { id: 'x', effects: { grain: 3 } } } })).status, 400);
+    assert.equal((await agent.patch(`/api/v1/clips/${clip.id}`).send({ editor: { captionStyle: { enter: 'teleport' } } })).status, 400);
+  });
+
+  test('my themes: saved per user, listed, renamed, deleted, never visible to someone else', async () => {
+    const { getTheme, applyTheme } = await import('../../shared/themes/index.js');
+    const { pickStyle } = await import('../../shared/captions/presets.js');
+    const { agent } = await registerAgent(app);
+    const other = await registerAgent(app);
+    const a = applyTheme(getTheme('neon-cyberpunk'));
+    const { id: _id, name: _name, ...settings } = a.theme;
+    assert.equal((await request(app).get('/api/v1/themes')).status, 401);
+    const made = await agent.post('/api/v1/themes').send({ name: 'My neon', caption: pickStyle(a.captionStyle), theme: settings });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    assert.match(made.body.theme.id, /^custom:[0-9a-f]{24}$/);
+    assert.equal(made.body.theme.theme.effects.grade, 'neon');
+    assert.equal(made.body.theme.caption.font, 'Audiowide');
+    assert.equal((await agent.get('/api/v1/themes')).body.themes.length, 1);
+    assert.equal((await other.agent.get('/api/v1/themes')).body.themes.length, 0);
+    const key = made.body.theme.key;
+    assert.equal((await other.agent.patch(`/api/v1/themes/${key}`).send({ name: 'stolen' })).status, 404);
+    assert.equal((await agent.patch(`/api/v1/themes/${key}`).send({ name: 'Neon night' })).body.theme.name, 'Neon night');
+    assert.equal((await agent.post('/api/v1/themes').send({ name: '', caption: {}, theme: {} })).status, 400);
+    assert.equal((await other.agent.delete(`/api/v1/themes/${key}`)).status, 404);
+    assert.equal((await agent.delete(`/api/v1/themes/${key}`)).status, 204);
+    assert.equal((await agent.get('/api/v1/themes')).body.themes.length, 0);
+  });
+
+  test('bundled fonts are served to the editor; nothing else is', async () => {
+    const c = await request(app).get('/api/v1/meta/capabilities');
+    assert.ok(c.body.bundledFonts.includes('Poppins') && c.body.fonts.includes('Anton'));
+    assert.ok(c.body.captionAnimations.some((x) => x.id === 'kinetic'));
+    const font = await request(app).get('/api/v1/meta/fonts/Anton-Regular.ttf');
+    assert.equal(font.status, 200);
+    assert.ok(Number(font.headers['content-length']) > 10000);
+    assert.equal((await request(app).get('/api/v1/meta/fonts/README.md')).status, 404);
+    assert.equal((await request(app).get('/api/v1/meta/fonts/..%2F..%2Fpackage.json')).status, 404);
+  });
+});
+
 describe('meta', () => {
   test('health and capabilities respond', async () => {
     const h = await request(app).get('/api/v1/meta/health');

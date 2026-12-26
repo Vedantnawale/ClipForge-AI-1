@@ -12,7 +12,8 @@ import Inspector from './Inspector.jsx';
 import AssetPanel from './AssetPanel.jsx';
 import { formatDuration, timeAgo } from '../../utils/format.js';
 import { computeLayoutAt, computeLayout } from '../../utils/layout.js';
-import { timelinePositions, videoItemAt, hostItemAt, splitVideoItem, splitAttachment, setAttachments, removeAttachment, attachmentsOf, attachmentCounts, newId, itemDuration, toPatch, isExtended, ATTACHMENT_LABEL } from '../../utils/timeline.js';
+import { THEMES, THEME_CATEGORIES, getTheme, applyTheme } from '../../../../shared/themes/index.js';
+import { timelinePositions, videoItemAt, hostItemAt, splitVideoItem, splitAttachment, setAttachments, removeAttachment, attachmentsOf, attachmentCounts, newId, itemDuration, toPatch, isExtended, clampTransition, ATTACHMENT_LABEL } from '../../utils/timeline.js';
 import { newAttachment, assetsFor } from './ClipExtras.jsx';
 import OverlayVideo from './OverlayVideo.jsx';
 
@@ -254,6 +255,15 @@ const TimelineEditor = forwardRef(function TimelineEditor({ compositionId, embed
     setSelected(null);
   };
   const setField = (patch) => change({ ...comp, ...patch }, 'Settings');
+  /** Puts a reel theme on the whole timeline: its effects and scene, its caption design, and its transition on every join. */
+  const pickTheme = (id) => {
+    const t = getTheme(id);
+    if (!t) { if (!id) setField({ theme: null }); return; }
+    const a = applyTheme(t);
+    const tr = a.theme.transition;
+    const transitions = tr ? comp.video.slice(0, -1).map((v, i) => ({ afterItemId: v.id, type: tr.type, duration: clampTransition(tr.duration, v, comp.video[i + 1]) })).filter((x) => x.duration >= 0.1) : comp.transitions;
+    change({ ...comp, theme: a.theme, captionStyle: a.captionStyle, transitions }, 'Theme');
+  };
 
   const save = async () => {
     setSaving(true);
@@ -387,6 +397,15 @@ const TimelineEditor = forwardRef(function TimelineEditor({ compositionId, embed
               <Field label="Captions"><label className="label cursor-pointer justify-start gap-2 py-1"><input type="checkbox" className="checkbox checkbox-xs" checked={comp.captionsEnabled} onChange={(e) => setField({ captionsEnabled: e.target.checked })} /><span className="label-text text-xs">Burn in (clip items)</span></label></Field>
               <Field label={`Fade in ${(comp.fadeIn || 0).toFixed(1)}s`}><input type="range" className="range range-xs" min="0" max="3" step="0.1" value={comp.fadeIn || 0} onChange={(e) => setField({ fadeIn: Number(e.target.value) })} /></Field>
               <Field label={`Fade out ${(comp.fadeOut || 0).toFixed(1)}s`}><input type="range" className="range range-xs" min="0" max="3" step="0.1" value={comp.fadeOut || 0} onChange={(e) => setField({ fadeOut: Number(e.target.value) })} /></Field>
+            </div>
+            <div className="mt-2 border-t border-base-300 pt-2" data-testid="timeline-theme">
+              <Field label="Reel theme" hint={comp.theme ? `${getTheme(comp.theme.id)?.description || 'Your saved look.'} Its transition is put on every join. The clip editor shows a live preview of a theme; here it is applied in the export.` : 'Sets the colour grade, effects, caption design and the transition of every join in one go.'}>
+                <select className="select select-bordered select-xs w-full" value={comp.theme?.id || ''} onChange={(e) => pickTheme(e.target.value)} aria-label="Reel theme">
+                  <option value="">No theme</option>
+                  {comp.theme && !getTheme(comp.theme.id) && <option value={comp.theme.id}>{comp.theme.name || 'Custom'}</option>}
+                  {THEME_CATEGORIES.map((c) => <optgroup key={c.id} label={c.name}>{THEMES.filter((t) => t.category === c.id).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</optgroup>)}
+                </select>
+              </Field>
             </div>
           </div>
           )}

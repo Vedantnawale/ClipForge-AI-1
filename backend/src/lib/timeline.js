@@ -1,5 +1,6 @@
 import { ProcessingError } from './errors.js';
-import { escapeFilterPath, framedChain, encodingArgs, keyframeExpr, lookFilters } from './ffmpeg.js';
+import { framedChain, encodingArgs, keyframeExpr, lookFilters, subtitlesFilter } from './ffmpeg.js';
+import { themePicture, themeFinish } from './themeFilters.js';
 
 /**
  * Timeline (composition) rendering: one FFmpeg command for the whole edit.
@@ -17,7 +18,7 @@ import { escapeFilterPath, framedChain, encodingArgs, keyframeExpr, lookFilters 
  * positions inside the item's own file, `start` is a position on the timeline.
  */
 
-export const TRANSITION_TYPES = ['fade', 'dissolve', 'zoom', 'slideleft', 'slideright', 'slideup', 'slidedown', 'wipe', 'blur'];
+export const TRANSITION_TYPES = ['fade', 'dissolve', 'zoom', 'slideleft', 'slideright', 'slideup', 'slidedown', 'wipe', 'blur', 'flash', 'pixelize', 'circle'];
 
 export const TRANSITION_INFO = {
   fade: { label: 'Fade out / in', description: 'Fades to black and back in.', xfade: 'fadeblack' },
@@ -29,6 +30,9 @@ export const TRANSITION_INFO = {
   slidedown: { label: 'Slide down', description: 'The next shot pushes in from the top.', xfade: 'slidedown' },
   wipe: { label: 'Wipe', description: 'A straight edge reveals the next shot.', xfade: 'wipeleft' },
   blur: { label: 'Blur', description: 'Blurs through to the next shot.', xfade: 'hblur' },
+  flash: { label: 'Flash', description: 'Flashes to white and back.', xfade: 'fadewhite' },
+  pixelize: { label: 'Pixelize', description: 'Breaks into blocks and reforms as the next shot.', xfade: 'pixelize' },
+  circle: { label: 'Circle open', description: 'The next shot opens from the centre in a circle.', xfade: 'circleopen' },
 };
 
 /**
@@ -253,7 +257,7 @@ export function overlayEffectFilters(o, { start, dur, ox, oy, ow, oh, W, H, whol
  * @param {string[]} p.inputs file paths, index = inputIndex (each item has its own input; seeks are done with -ss on the input)
  * @param {{ss:number,t:number}[]} p.inputRanges per input seek + length (seconds)
  */
-export function buildCompositionArgs({ output, width, height, fps = 30, items, transitions = [], overlays = [], audio = [], zooms = [], progressBar = null, audioFx = null, look = null, inputs, inputRanges, fadeIn = 0, fadeOut = 0, assPath, format = 'mp4', fast = false, preset = 'veryfast', crf = 23 }) {
+export function buildCompositionArgs({ output, width, height, fps = 30, items, transitions = [], overlays = [], audio = [], zooms = [], progressBar = null, audioFx = null, look = null, theme = null, assBackPath = null, fontsDir = null, inputs, inputRanges, fadeIn = 0, fadeOut = 0, assPath, format = 'mp4', fast = false, preset = 'veryfast', crf = 23 }) {
   if (!items?.length) throw new ProcessingError('The timeline has no video items', { code: 'EMPTY_TIMELINE' });
   if (!(width > 0 && height > 0)) throw new ProcessingError('Output size unknown', { code: 'BAD_SIZE' });
   const W = even(width), H = even(height);
@@ -303,13 +307,19 @@ export function buildCompositionArgs({ output, width, height, fps = 30, items, t
       const d = Math.min(itemDuration(q), total - q.start), ramp = Math.min(ZOOM_RAMP, d / 2);
       return `${fmt(Math.min(1, q.amount))}*clip((t-${fmt(q.start)})/${fmt(ramp)},0,1)*clip((${fmt(q.start + d)}-t)/${fmt(ramp)},0,1)`;
     }).join('+')})`;
-    parts.push(`${vcur}scale=w='iw*${z}':h='ih*${z}':eval=frame,crop=${W}:${H}:(iw-${W})*${ZOOM_ORIGIN.x}:(ih-${H})*${ZOOM_ORIGIN.y}[vz]`);
+    // the crop is placed from the zoom itself (its own `iw` stays the size the filter started with, which would pin the zoom to the top-left corner)
+    parts.push(`${vcur}scale=w='iw*${z}':h='ih*${z}':eval=frame,crop=${W}:${H}:x='${W}*(${z}-1)*${ZOOM_ORIGIN.x}':y='${H}*(${z}-1)*${ZOOM_ORIGIN.y}'[vz]`);
     vcur = '[vz]';
   }
 
   // --- studio look: on the framed picture only, so overlays, titles and captions keep their own colours ---
   const lookChain = lookFilters(look, W, H);
   if (lookChain.length) { parts.push(`${vcur}${lookChain.join(',')}[vlook]`); vcur = '[vlook]'; }
+
+  // --- reel theme, picture stage: zoom / shake, grade, glow, vignette and the picture card of a card scene ---
+  const pic = themePicture({ theme, W, H, fps, duration: total, inLabel: vcur, assBackPath, fontsDir });
+  parts.push(...pic.parts);
+  vcur = pic.out;
 
   // --- overlays (picture in picture) ---
   const mixInputs = [];
@@ -359,6 +369,11 @@ export function buildCompositionArgs({ output, width, height, fps = 30, items, t
     vcur = '[vpb]';
   }
 
+  // --- reel theme, finishing stage: light leak, grain, cinema bars, opening / ending ---
+  const fin = themeFinish({ theme, W, H, fps, duration: total, inLabel: vcur });
+  parts.push(...fin.parts);
+  vcur = fin.out;
+
   // --- final mix + fades + captions ---
   const fx = audioFx || {};
   let voice = acur;
@@ -384,7 +399,7 @@ export function buildCompositionArgs({ output, width, height, fps = 30, items, t
   const apost = [];
   if (fi > 0) { vpost.push(`fade=t=in:st=0:d=${fmt(fi)}`); apost.push(`afade=t=in:st=0:d=${fmt(fi)}`); }
   if (fo > 0) { vpost.push(`fade=t=out:st=${fmt(total - fo)}:d=${fmt(fo)}`); apost.push(`afade=t=out:st=${fmt(total - fo)}:d=${fmt(fo)}`); }
-  if (assPath) vpost.push(`subtitles='${escapeFilterPath(assPath)}'`);
+  if (assPath) vpost.push(subtitlesFilter(assPath, fontsDir));
   vpost.push('format=yuv420p');
   parts.push(`${vcur}${vpost.join(',')}[vout]`);
   // even loudness for every export (-14 LUFS, the level the short-video platforms play at); loudnorm works at 192 kHz, so come back to 48 kHz

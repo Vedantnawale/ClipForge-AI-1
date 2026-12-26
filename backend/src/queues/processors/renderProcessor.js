@@ -6,7 +6,9 @@ import { renderClip } from '../../lib/ffmpeg.js';
 import { renderPlan } from '../../lib/layout.js';
 
 export { renderPlan };
-import { buildAss } from '../../lib/captions.js';
+import { buildAssLayers } from '../../lib/captions.js';
+import { faceZonesFor } from '../../../../shared/captions/plan.js';
+import { resolveScene } from '../../../../shared/themes/effects.js';
 import { captionsRelativeTo, validateRange } from '../../lib/time.js';
 import { ProcessingError, CancelledError } from '../../lib/errors.js';
 import { resolveDisplay, applyDisplay } from '../../lib/display.js';
@@ -18,17 +20,28 @@ import { logger } from '../../lib/logger.js';
 
 const plain = (v) => (v && typeof v.toObject === 'function' ? v.toObject() : v);
 
-/** Writes the ASS file for a render (or returns null when captions are off/empty). */
-async function writeCaptions({ project, captions, start, end, editor, layout, assKey, displayOverride }) {
-  if (!editor.captionsEnabled) return null;
+/**
+ * Writes the caption files for a render. Returns `{ assPath, assBackPath }`:
+ * the captions burned over the picture and, for a card scene, the ones that
+ * go behind the picture card (each null when there is nothing to burn).
+ */
+async function writeCaptions({ project, captions, start, end, editor, layout, faceLayout, assKey, displayOverride }) {
+  const none = { assPath: null, assBackPath: null };
+  if (!editor.captionsEnabled) return none;
   const display = resolveDisplay(project, displayOverride);
   const rel = applyDisplay(captionsRelativeTo(captions, start, end), display);
-  if (!rel.length) return null;
+  if (!rel.length) return none;
+  const card = resolveScene(plain(editor.theme)?.scene).type === 'card';
+  const { front, back } = buildAssLayers(rel, layout, plain(editor.captionStyle), config.CAPTION_FONT, [], { faces: card ? [] : faceZonesFor(faceLayout || layout), card });
   await storage.ensureDir(assKey);
   const assPath = storage.resolve(assKey);
-  await fsp.writeFile(assPath, buildAss(rel, layout, plain(editor.captionStyle), config.CAPTION_FONT), 'utf8');
-  return assPath;
+  await fsp.writeFile(assPath, front, 'utf8');
+  let assBackPath = null;
+  if (back) { assBackPath = storage.resolve(backKey(assKey)); await fsp.writeFile(assBackPath, back, 'utf8'); }
+  return { assPath, assBackPath };
 }
+const backKey = (assKey) => assKey.replace(/\.ass$/, '.back.ass');
+const removeCaptions = (assKey) => Promise.all([storage.remove(assKey).catch(() => {}), storage.remove(backKey(assKey)).catch(() => {})]);
 
 /**
  * Previews: a fast, low-res (480p) version of what the export will look like,
@@ -52,7 +65,7 @@ export async function runPreview(job, cancelToken) {
     publishEvent(project.owner, 'clip:update', clip.toPublic());
     const key = keys.preview(project._id.toString(), clip._id.toString());
     const assKey = keys.ass(`preview-${clip._id.toString()}`);
-    let assPath = null;
+    let cap = { assPath: null, assBackPath: null };
     try {
       const hadFraming = Boolean(clip.framing?.detectedAt || clip.framing?.manual);
       await ensureFraming(project, clip);
@@ -60,8 +73,8 @@ export async function runPreview(job, cancelToken) {
       await storage.ensureDir(key);
       const editor = clip.editor;
       const { layout, segments } = renderPlan(project.source, plain(clip.framing), { start: clip.start, end: clip.end, aspectRatio: editor.aspectRatio, focusX: editor.focusX, focusY: editor.focusY, resolution: '480p' });
-      assPath = await writeCaptions({ project, captions: plain(clip.captions), start: clip.start, end: clip.end, editor, layout, assKey });
-      await renderClip({ input: sourcePath, output: storage.resolve(key), start: clip.start, end: clip.end, layout, segments, assPath, audioEnabled: true, hasAudio: project.source.hasAudio, format: 'mp4', fast: true }, {
+      cap = await writeCaptions({ project, captions: plain(clip.captions), start: clip.start, end: clip.end, editor, layout, faceLayout: segments?.[0]?.layout, assKey });
+      await renderClip({ input: sourcePath, output: storage.resolve(key), start: clip.start, end: clip.end, layout, segments, ...cap, theme: plain(editor.theme), fontsDir: config.fontsDir, fps: project.source.fps, audioEnabled: true, hasAudio: project.source.hasAudio, format: 'mp4', fast: true }, {
         cancelToken,
         onProgress: (p) => setProgress(job, ((done + p) / total) * 100).catch(() => {}),
       });
@@ -72,7 +85,7 @@ export async function runPreview(job, cancelToken) {
       clip.preview = { status: 'failed', error: err.message };
       await log(job, 'warn', `Preview failed for "${clip.title}": ${err.message}`);
     } finally {
-      if (assPath) await storage.remove(assKey).catch(() => {});
+      if (cap.assPath) await removeCaptions(assKey);
     }
     await clip.save();
     publishEvent(project.owner, 'clip:update', clip.toPublic());
@@ -109,17 +122,17 @@ export async function runExport(job, cancelToken) {
   const format = editor.format === 'webm' ? 'webm' : 'mp4';
   const outKey = keys.exportFile(project._id.toString(), exp._id.toString(), format);
   const assKey = keys.ass(`export-${exp._id.toString()}`);
-  let assPath;
+  let cap = { assPath: null, assBackPath: null };
 
   try {
     const framing = s.framing || plain(clip.framing) || { layout: 'fill', regions: [], segments: [] };
     const { layout, segments } = renderPlan(project.source, framing, { start, end, aspectRatio: editor.aspectRatio, focusX: editor.focusX, focusY: editor.focusY, resolution: editor.resolution });
     const framingLabel = segments ? `smart framing, ${segments.length} ${segments.length === 1 ? 'shot' : 'shots'}` : `${layout.layout} layout`;
     await setStage(job, 'render', 0, `Rendering "${clip.title}" (${framingLabel}, ${editor.aspectRatio}, ${editor.resolution}, ${format})`);
-    assPath = await writeCaptions({ project, captions: s.captions || plain(clip.captions), start, end, editor, layout, assKey, displayOverride: s.transcriptDisplay });
+    cap = await writeCaptions({ project, captions: s.captions || plain(clip.captions), start, end, editor, layout, faceLayout: segments?.[0]?.layout, assKey, displayOverride: s.transcriptDisplay });
 
     await storage.ensureDir(outKey);
-    await renderClip({ input: sourcePath, output: storage.resolve(outKey), start, end, layout, segments, assPath, audioEnabled: editor.audioEnabled, volume: editor.volume, hasAudio: project.source.hasAudio, format }, {
+    await renderClip({ input: sourcePath, output: storage.resolve(outKey), start, end, layout, segments, ...cap, theme: plain(editor.theme), fontsDir: config.fontsDir, fps: project.source.fps, audioEnabled: editor.audioEnabled, volume: editor.volume, hasAudio: project.source.hasAudio, format }, {
       cancelToken,
       onProgress: (p) => {
         setProgress(job, p * 100).catch(() => {});
@@ -150,6 +163,6 @@ export async function runExport(job, cancelToken) {
     await storage.remove(outKey).catch(() => {});
     throw err;
   } finally {
-    if (assPath) await storage.remove(assKey).catch((e) => logger.warn({ err: e.message }, 'ASS cleanup failed'));
+    if (cap.assPath) await removeCaptions(assKey).catch((e) => logger.warn({ err: e.message }, 'ASS cleanup failed'));
   }
 }

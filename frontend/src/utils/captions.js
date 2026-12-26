@@ -1,16 +1,9 @@
 /**
- * Mirror of backend word chunking (lib/words.js + captions.buildWordChunks)
- * so the editor preview animates the same groups the export will show.
+ * Mirror of the word chunking of the six original caption looks, so their
+ * preview animates the same groups the export shows. The newer designs are
+ * laid out by the shared engine (shared/captions) in both places.
  */
-export const CAPTION_ANIMATIONS = ['karaoke', 'comic', 'pill', 'pop', 'reveal', 'none'];
-export const ANIMATION_INFO = {
-  none: { label: 'Classic', description: 'Plain subtitles, one line per sentence.' },
-  karaoke: { label: 'Karaoke', description: 'Colour sweeps across each word as it is spoken.' },
-  comic: { label: 'Comic', description: 'Bold uppercase words; the spoken word jumps out in colour.' },
-  pill: { label: 'Pill', description: 'The spoken word sits on a coloured pill.' },
-  pop: { label: 'Pop', description: 'Words pop in one by one with a bounce.' },
-  reveal: { label: 'Reveal', description: 'Words fade in one by one as they are spoken.' },
-};
+export { CAPTION_ANIMATIONS, ANIMATION_INFO } from '../../../shared/captions/style.js';
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
 const round3 = (n) => Math.round(n * 1000) / 1000;

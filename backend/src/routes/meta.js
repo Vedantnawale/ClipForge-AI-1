@@ -12,6 +12,8 @@ import { LAYOUTS, LAYOUT_INFO, AUTO_LAYOUT_INFO } from '../lib/layout.js';
 import { TRANSITION_TYPES, TRANSITION_INFO, MIN_TRANSITION, MAX_TRANSITION } from '../lib/timeline.js';
 
 import { z } from 'zod';
+import path from 'node:path';
+import { BUNDLED_FONTS, fontFiles } from '../../../shared/fonts.js';
 import { checkWords } from '../lib/spelling.js';
 
 const router = Router();
@@ -27,7 +29,8 @@ async function installedFonts() {
     const families = new Set(stdout.split('\n').flatMap((l) => l.split(',')).map((f) => f.trim()).filter(Boolean));
     found = FONT_CHOICES.filter((f) => families.has(f));
   } catch { /* fontconfig missing: only the default is offered */ }
-  fontCache = [config.CAPTION_FONT, ...found.filter((f) => f !== config.CAPTION_FONT)];
+  // the bundled fonts are always there (libass reads them from the fonts folder), whatever the server has installed
+  fontCache = [...new Set([config.CAPTION_FONT, ...BUNDLED_FONTS, ...found])];
   return fontCache;
 }
 
@@ -47,6 +50,7 @@ router.get('/capabilities', asyncHandler(async (_req, res) => {
   res.json({
     fonts,
     defaultFont: config.CAPTION_FONT,
+    bundledFonts: BUNDLED_FONTS,
     aspectRatios: ASPECT_RATIOS,
     languageModes: LANGUAGE_MODES,
     transcriptDisplay: TRANSCRIPT_DISPLAY,
@@ -68,6 +72,14 @@ router.get('/capabilities', asyncHandler(async (_req, res) => {
     urlImport: { supported: true, note: 'Direct links to video files only; platform pages are not supported.' },
   });
 }));
+
+/** A bundled font file, for the editor's @font-face (only the files listed in shared/fonts are served). */
+const FONT_FILES = new Set(BUNDLED_FONTS.flatMap((f) => fontFiles(f).map((x) => x.file)));
+router.get('/fonts/:file', (req, res, next) => {
+  if (!FONT_FILES.has(req.params.file)) return next();
+  res.set('Cache-Control', 'public, max-age=604800, immutable');
+  return res.sendFile(path.join(config.fontsDir, req.params.file));
+});
 
 /** English words that sound like the caption words given (spelling help for romanized captions). */
 const spellingBody = z.object({ words: z.array(z.string().max(60)).max(2000) });

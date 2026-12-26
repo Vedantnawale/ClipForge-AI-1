@@ -24,6 +24,7 @@ Local-first AI video clipper. Upload a long video (talk, podcast, tutorial), let
 7. [Workflow and pages](#workflow-and-pages)
 8. [Hindi / Hinglish / English](#hindi--hinglish--english)
 9. [Animated captions](#animated-captions)
+   - [Reel themes and caption designs](#reel-themes-and-caption-designs)
 10. [Layouts and smart framing](#layouts-and-smart-framing)
 11. [Timeline editor and transitions](#timeline-editor-and-transitions)
 12. [Highlight selection](#highlight-selection)
@@ -189,6 +190,7 @@ See [`.env.example`](.env.example) for the full annotated list. Key ones:
 | `WORKER_EMBEDDED` | true | run workers inside the API process |
 | `HIGHLIGHT_LLM_PROVIDER` | `none` | `openai-compatible` enables re-ranking via any `/v1/chat/completions` endpoint (e.g. local Ollama) |
 | `CAPTION_FONT` | `DejaVu Sans` | font name passed to libass |
+| `FONTS_DIR` | `shared/fonts` | folder of the fonts shipped for themes and caption designs |
 | `CHROME_PATH` | *(google-chrome / chromium on PATH)* | browser that draws titles containing emoji, so the emoji export in colour; without one they export in a single colour |
 | `WHISPER_PRELOAD` (ai-service) | `true` | load the model in the background when the AI service starts; `false` = load on first transcription / `POST /warmup` |
 | `WHISPER_MODEL` (ai-service) | `medium` | tiny/base/small/medium/large-v3; `medium` keeps English words inside Hindi speech, `small` drops or garbles them |
@@ -276,6 +278,42 @@ Every clip gets auto captions from the transcript. With word timestamps enabled 
 Other style options: `fontSize`, `position`, `fontColor`, `highlightColor`, `maxWordsPerLine` (1–8, default 4), `uppercase`, `background`, `outline`, `bold`. Captions are split into short word groups so each line stays readable at 9:16.
 
 How it works: `backend/src/lib/captions.js` writes a standard ASS subtitle file with override tags (`\kf`, `\t`, `\alpha`, `\fscx/\fscy`, `\3c/\xbord`) and FFmpeg burns it with libass; nothing else is needed. Word timings come from faster-whisper (`words` on each segment, stored on the transcript and copied to each clip's captions). If you edit a caption's text, its words are re-timed proportionally across the caption window, so the animation still runs. Previews (480p) render the same captions as exports. The editor shows a live approximation of each style over the canvas preview.
+
+---
+
+## Reel themes and caption designs
+
+A **reel theme** changes the whole look of a clip in one click: colour grade, picture effects, the scene, the caption design, the transition for joins and the lettering of titles. Twenty themes ship in four groups (Cinematic, Social media creator, Documentary & storytelling, Creative). The editor's **Theme** tab shows each one as a small live preview on a frame of your own clip. Applying a theme never changes caption text or timing, and every value can be changed afterwards.
+
+**Where the code is**
+
+| Part | File |
+|---|---|
+| Theme library (pure data, one entry per theme) | `shared/themes/index.js` |
+| Effects: defaults, the colour-grade maths, CSS preview | `shared/themes/effects.js` |
+| Effects as FFmpeg filters | `backend/src/lib/themeFilters.js` |
+| Caption styles, defaults, safe zones | `shared/captions/style.js` |
+| Caption layout engine (the "plan") | `shared/captions/plan.js` |
+| Plan to libass (export) | `shared/captions/ass.js` |
+| Plan at a moment in time (preview) | `shared/captions/state.js` |
+| Twelve caption presets | `shared/captions/presets.js` |
+| Fonts and their measurements | `shared/fonts/`, `shared/fonts.js`, `shared/fontMetrics.js` |
+| Preview components | `frontend/src/components/CaptionOverlay.jsx`, `frontend/src/components/theme/` |
+| Saved themes API | `backend/src/routes/themes.js` (`/api/v1/themes`) |
+
+`shared/` is imported by both the backend and the frontend, so a layout or a colour is decided in one place.
+
+**Adding a theme** is adding one object to `THEMES` in `shared/themes/index.js`. No renderer code changes.
+
+**Caption designs** (`captionStyle.animation`): the six original looks plus `highlight`, `emphasis`, `typewriter`, `kinetic`, `magazine`, `story` and `lowerthird`. New optional style fields: `accentFont`, `italic`, `align`, `letterSpacing`, `lineSpacing`, `shadow`, `outlineWidth`, `outlineColor`, `backgroundColor`, `backgroundOpacity`, `borderRadius`, `positionY`, `safeZones`, `avoidFaces`, `speed`, `enter`, `exit`, `gradient`, `gradientColor`, `depth`. A style that uses none of them and one of the six original looks is rendered by the old code, so existing clips export exactly as before.
+
+**Effects** (`editor.theme.effects`): colour grade (15 grades with a strength), film grain, vignette, glow, light leak, film flicker, colour fringe, cinema bars, camera shake, slow zoom, motion blur, duotone, and an opening / ending (fade, flash, zoom). **Scene** (`editor.theme.scene`): the full-frame picture, or the picture as a rounded card on a coloured page with caption lines that can go behind the card.
+
+**Preview and export.** Caption layout comes from one plan, so line breaks, sizes and positions are the same in both. The colour grade is one matrix and three curves (`gradeModel`) that the export writes as FFmpeg filters and the preview as an SVG filter. Grain, light leak and glow are drawn with CSS in the preview and are a close match, not pixel-identical. Motion blur is only in the export.
+
+**Not included:** text behind the speaker's body (needs person segmentation), speed ramping (it would move audio and caption timing), and bundled sound effects (upload your own under Sound effects). Face avoidance uses the framing layout's face bands, not per-frame detection.
+
+**Fonts.** `shared/fonts` holds 30 open-licence font files (SIL OFL / Apache 2.0, see `shared/fonts/README.md`). After adding a font run `node shared/scripts/font-metrics.mjs`. libass matches a family by its name and bold / italic flag, so only Regular, Bold and Italic cuts are used.
 
 ---
 

@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { badRequest } from './errors.js';
 import { CAPTION_ANIMATIONS, DEFAULT_CAPTION_STYLE } from './captions.js';
 import { TRANSITION_TYPES, MIN_TRANSITION, MAX_TRANSITION, OVERLAY_EFFECTS, MAX_OVERLAY_EFFECT } from './timeline.js';
+import { CAPTION_ALIGNS, ENTER_EFFECTS, EXIT_EFFECTS } from '../../../shared/captions/style.js';
+import { GRADE_IDS, OPENINGS, ENDINGS, EFFECT_SLIDERS } from '../../../shared/themes/effects.js';
 
 /** Express middleware: validates req[source] with a zod schema and replaces it with parsed data. */
 export const validate = (schema, source = 'body') => (req, _res, next) => {
@@ -54,7 +56,7 @@ export const processingSettingsSchema = processingSettingsBase.refine(
 export const processingSettingsPatch = processingSettingsBase.partial();
 
 export const captionStyleSchema = z.object({
-  fontSize: z.number().int().min(12).max(120).default(DEFAULT_CAPTION_STYLE.fontSize),
+  fontSize: z.number().int().min(12).max(200).default(DEFAULT_CAPTION_STYLE.fontSize),
   position: z.enum(CAPTION_POSITIONS).default('bottom'),
   background: z.boolean().default(true),
   outline: z.boolean().default(true),
@@ -66,6 +68,54 @@ export const captionStyleSchema = z.object({
   maxWordsPerLine: z.number().int().min(1).max(8).default(DEFAULT_CAPTION_STYLE.maxWordsPerLine),
   /** Font family installed on the server (GET /meta/fonts lists them); the server default when left out. */
   font: fontName.nullable().optional(),
+  /* ---- caption design system: every field is optional, and null means "not set" (the look's own default) ---- */
+  /** Font for the emphasised word of a line (keyword emphasis, kinetic, magazine). */
+  accentFont: fontName.nullable().optional(),
+  italic: z.boolean().nullable().optional(),
+  align: z.enum(CAPTION_ALIGNS).nullable().optional(),
+  /** Space between letters, in em (0.1 = a tenth of the font size). */
+  letterSpacing: z.number().min(-0.1).max(0.6).nullable().optional(),
+  /** Line height as a multiple of the font size. */
+  lineSpacing: z.number().min(0.8).max(2.2).nullable().optional(),
+  /** Drop shadow distance, as a fraction of the font size. */
+  shadow: z.number().min(0).max(0.3).nullable().optional(),
+  /** Outline thickness, as a fraction of the font size (the `outline` switch turns it on and off). */
+  outlineWidth: z.number().min(0).max(0.3).nullable().optional(),
+  outlineColor: hexColour.nullable().optional(),
+  backgroundColor: hexColour.nullable().optional(),
+  backgroundOpacity: z.number().min(0).max(1).nullable().optional(),
+  /** Corner radius of the background box: 0 square, 1 fully round. */
+  borderRadius: z.number().min(0).max(1).nullable().optional(),
+  /** Free vertical place of the captions (0 top, 1 bottom); wins over `position`. */
+  positionY: z.number().min(0).max(1).nullable().optional(),
+  /** Keep captions out of the parts Instagram's interface covers on a tall video. */
+  safeZones: z.boolean().nullable().optional(),
+  /** Move centred captions off the band where the face is. */
+  avoidFaces: z.boolean().nullable().optional(),
+  /** Animation speed: 2 = twice as fast. */
+  speed: z.number().min(0.4).max(3).nullable().optional(),
+  enter: z.enum(ENTER_EFFECTS).nullable().optional(),
+  exit: z.enum(EXIT_EFFECTS).nullable().optional(),
+  gradient: z.boolean().nullable().optional(),
+  gradientColor: hexColour.nullable().optional(),
+  /** 'behind': headline lines go under the picture card of a card scene. */
+  depth: z.enum(['front', 'behind']).nullable().optional(),
+});
+
+const unit = z.number().min(0).max(1);
+/** A reel theme as stored on a clip or timeline: picture effects, the scene, the transition for joins and the look of titles (see shared/themes). */
+export const themeSchema = z.object({
+  id: z.string().trim().min(1).max(80).regex(/^[A-Za-z0-9:_-]+$/),
+  name: z.string().trim().max(80).optional(),
+  effects: z.object({
+    grade: z.enum(GRADE_IDS), gradeAmount: z.number().min(0).max(1.5),
+    ...Object.fromEntries(EFFECT_SLIDERS.map(([k]) => [k, unit])),
+    leakColor: hexColour, duotone: z.boolean(), duotoneDark: hexColour, duotoneLight: hexColour,
+    opening: z.enum(OPENINGS), ending: z.enum(ENDINGS),
+  }).partial().default({}),
+  scene: z.object({ type: z.enum(['full', 'card']), background: hexColour, cardScale: z.number().min(0.4).max(1), cardY: z.number().min(0.2).max(0.8), radius: z.number().min(0).max(0.25) }).partial().default({}),
+  transition: z.object({ type: z.enum(TRANSITION_TYPES), duration: z.number().min(MIN_TRANSITION).max(MAX_TRANSITION) }).partial().optional(),
+  title: z.object({ font: fontName.nullable(), color: hexColour, background: z.boolean(), bgColor: hexColour, bold: z.boolean(), size: z.number().min(0.01).max(0.4), y: unit, inEffect: z.enum(OVERLAY_EFFECTS), outEffect: z.enum(OVERLAY_EFFECTS), uppercase: z.boolean() }).partial().optional(),
 });
 
 export const editorSettingsSchema = z.object({
@@ -78,6 +128,8 @@ export const editorSettingsSchema = z.object({
   volume: z.number().min(0).max(2).default(1),
   resolution: z.enum(RESOLUTIONS).default('720p'),
   format: z.enum(FORMATS).default('mp4'),
+  /** The reel theme on this clip; null = none (the plain picture). */
+  theme: themeSchema.nullable().optional(),
 });
 
 export const wordSchema = z.object({
@@ -295,4 +347,5 @@ export const compositionSchema = z.object({
   progressBar: progressBarSchema,
   audioFx: audioFxSchema,
   look: lookSchema,
+  theme: themeSchema.nullable(),
 });

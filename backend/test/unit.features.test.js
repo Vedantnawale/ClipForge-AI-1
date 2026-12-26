@@ -80,7 +80,7 @@ describe('animated captions (ASS)', () => {
     const ass = buildAss(captions, video, { animation: 'none' });
     assert.equal(ass.split('\n').filter((l) => l.startsWith('Dialogue:')).length, 1);
     assert.ok(!/\\kf/.test(ass));
-    assert.equal(CAPTION_ANIMATIONS.length, 6);
+    assert.deepEqual(CAPTION_ANIMATIONS.slice(0, 6), ['none', 'karaoke', 'comic', 'pill', 'pop', 'reveal']); // the original looks keep their place; the design system adds more after them
   });
 
   test('captions without word timings still animate (proportional estimate)', () => {

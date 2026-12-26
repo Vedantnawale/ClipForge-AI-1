@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Bold, CaseUpper, Monitor, Plus, RectangleVertical, Smartphone, Square, Trash2, Type, Minimize2 } from 'lucide-react';
 import { ANIMATION_INFO } from '../../utils/captions.js';
-import { CAPTION_PRESETS, pickStyle, sameStyle } from '../../utils/captionPresets.js';
+import { CAPTION_PRESETS, CLASSIC_PRESETS, replaceStyle, sameStyle } from '../../utils/captionPresets.js';
 
 /**
  * Visual pickers for the clip editor's settings: every choice shows a small
@@ -69,14 +69,17 @@ export function AnimationSample({ animation, color = '#FFFFFF', highlight = '#FF
   if (animation === 'comic') first = { color: highlight, display: 'inline-block', transform: 'scale(1.15)' };
   if (animation === 'pill') first = { background: highlight, borderRadius: 5, padding: '1px 4px' };
   if (animation === 'pop') { first = { color: highlight, display: 'inline-block', transform: 'scale(1.25)' }; second = { opacity: 0.15 }; }
-  if (animation === 'reveal') { first = {}; second = { opacity: 0.25 }; }
+  if (animation === 'reveal' || animation === 'typewriter' || animation === 'story') { first = {}; second = { opacity: 0.25 }; }
+  if (animation === 'emphasis' || animation === 'magazine') first = { color: highlight, fontStyle: 'italic', fontFamily: 'Georgia, serif', fontSize: 15 };
+  if (animation === 'kinetic') { first = { color: highlight, fontSize: 16 }; second = { fontSize: 8 }; }
+  if (animation === 'lowerthird') { first = { borderTop: `2px solid ${highlight}`, paddingTop: 1 }; }
   return <span className="flex h-6 w-full items-center justify-center gap-1 rounded bg-black/70 px-1" style={base} aria-hidden="true"><span style={first}>{a}</span><span style={second}>{b}</span></span>;
 }
 
 /** Caption animation buttons, each with a sample of its look. */
 export function AnimationPicker({ value, options, onChange, color, highlight }) {
   return (
-    <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Caption animation">
+    <div className="grid grid-cols-3 gap-1 sm:grid-cols-4" role="radiogroup" aria-label="Caption animation">
       {options.map((a) => (
         <button key={a} type="button" role="radio" aria-checked={value === a} title={ANIMATION_INFO[a]?.description} className={tile(value === a)} onClick={() => onChange(a)}>
           <AnimationSample animation={a} color={color} highlight={highlight} />
@@ -104,10 +107,10 @@ export function StyleToggles({ style, uppercase, onChange }) {
   );
 }
 
-/** One-click caption looks: the built-in presets plus the user's own (saved in this browser). */
+/** One-click caption looks: the twelve designs, the six classic looks and the user's own (saved in this browser). Applying one replaces the whole style. */
 export function PresetPicker({ style, custom, onApply, onSave, onDelete }) {
   const [name, setName] = useState('');
-  const all = [...CAPTION_PRESETS, ...custom.map((p) => ({ ...p, mine: true }))];
+  const all = [...CAPTION_PRESETS, ...CLASSIC_PRESETS, ...custom.map((p) => ({ ...p, mine: true }))];
   return (
     <div data-testid="caption-presets">
       <div className="grid grid-cols-3 gap-1">
@@ -115,7 +118,7 @@ export function PresetPicker({ style, custom, onApply, onSave, onDelete }) {
           const active = sameStyle(p.style, style);
           return (
             <div key={p.id} className="relative">
-              <button type="button" aria-pressed={active} title={`${p.name}: ${ANIMATION_INFO[p.style.animation]?.label} animation, size ${p.style.fontSize}, ${p.style.position}`} className={`${tile(active)} w-full`} onClick={() => onApply(pickStyle(p.style))}>
+              <button type="button" aria-pressed={active} title={`${p.name}: ${ANIMATION_INFO[p.style.animation]?.label} animation, size ${p.style.fontSize}, ${p.style.position}`} className={`${tile(active)} w-full`} onClick={() => onApply(replaceStyle(p.style))}>
                 <AnimationSample animation={p.style.animation} color={p.style.fontColor} highlight={p.style.highlightColor} uppercase={p.style.uppercase} />
                 <span className="w-full truncate text-xs leading-none">{p.name}</span>
               </button>

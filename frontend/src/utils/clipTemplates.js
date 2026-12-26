@@ -26,7 +26,7 @@ export function makeTemplate(name, { projectId, form, comp, item }) {
   const copy = (list) => (list || []).map((x) => ({ ...x }));
   return {
     id: `tpl-${Date.now().toString(36)}`, name: String(name).trim().slice(0, 60), projectId,
-    editor: { aspectRatio: e.aspectRatio, resolution: e.resolution, format: e.format, captionsEnabled: e.captionsEnabled, audioEnabled: e.audioEnabled, volume: e.volume, captionStyle: { ...e.captionStyle } },
+    editor: { aspectRatio: e.aspectRatio, resolution: e.resolution, format: e.format, captionsEnabled: e.captionsEnabled, audioEnabled: e.audioEnabled, volume: e.volume, captionStyle: { ...e.captionStyle }, theme: e.theme ? { ...e.theme } : null },
     layout: form.framing.layout,
     overlays: copy(item.overlays), music: copy(item.music), sfx: copy(item.sfx), texts: copy(item.texts), zooms: copy(item.zooms),
     progressBar: comp.progressBar ? { ...comp.progressBar } : null,

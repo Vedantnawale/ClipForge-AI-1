@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import { AudioLines, Captions as CaptionsIcon, ChevronLeft, ChevronRight, Copy, CopyCheck, Download, Frame, Gauge, ImageDown, LayoutTemplate, Move, MoveHorizontal, MoveVertical, Pause, Play, Plus, Redo2, RefreshCw, Replace, Save, ScanFace, Search, SkipBack, Sparkles, Trash2, Undo2, UploadCloud, ZoomIn } from 'lucide-react';
-import { clipsApi, metaApi, projectsApi, exportsApi, compositionsApi, assetsApi, errorMessage } from '../api/client.js';
+import { AudioLines, Captions as CaptionsIcon, ChevronLeft, Clapperboard, ChevronRight, Copy, CopyCheck, Download, Frame, Gauge, ImageDown, LayoutTemplate, Move, MoveHorizontal, MoveVertical, Pause, Play, Plus, Redo2, RefreshCw, Replace, Save, ScanFace, Search, SkipBack, Sparkles, Trash2, Undo2, UploadCloud, ZoomIn } from 'lucide-react';
+import { clipsApi, metaApi, projectsApi, exportsApi, compositionsApi, assetsApi, themesApi, errorMessage } from '../api/client.js';
 import { toast } from '../store/uiSlice.js';
 import { useRealtimeEvent } from '../realtime/useRealtime.js';
 import { ErrorState, Field, LoadingState, PageHeader, Spinner, StatusBadge } from '../components/ui.jsx';
@@ -16,13 +16,19 @@ import ClipExtras from '../components/timeline/ClipExtras.jsx';
 import OverlayVideo from '../components/timeline/OverlayVideo.jsx';
 import ClipTimeline from '../components/timeline/ClipTimeline.jsx';
 import AttachmentAudio from '../components/timeline/AttachmentAudio.jsx';
-import { toPatch, itemDuration, attachmentCounts, updateAttachment, keepRanges, keptDuration, cutTime, cutAt, mergeCuts, zoomAt, speechGaps, ZOOM_ORIGIN } from '../utils/timeline.js';
+import { newId, toPatch, itemDuration, attachmentCounts, updateAttachment, keepRanges, keptDuration, cutTime, cutAt, mergeCuts, zoomAt, speechGaps, ZOOM_ORIGIN } from '../utils/timeline.js';
 import TitleLayer from '../components/editor/TitleLayer.jsx';
 import ClipTitles from '../components/editor/ClipTitles.jsx';
 import { loadTemplates, saveTemplates, makeTemplate, applyTemplate, templateSummary } from '../utils/clipTemplates.js';
 import PreviewDrag from '../components/editor/PreviewDrag.jsx';
 import { AnimationPicker, AspectPicker, ExportPresets, IconLabel, PositionPicker, PresetPicker, StyleToggles } from '../components/editor/Pickers.jsx';
-import { loadCustomPresets, saveCustomPresets, pickStyle } from '../utils/captionPresets.js';
+import { loadCustomPresets, saveCustomPresets, pickStyle, replaceStyle } from '../utils/captionPresets.js';
+import { ThemePicture, ThemeFinish, useThemeLook } from '../components/theme/ThemeStage.jsx';
+import { ThemeLibrary, EffectsPanel } from '../components/theme/ThemePanel.jsx';
+import CaptionDesign from '../components/theme/CaptionDesign.jsx';
+import { applyTheme, themeTitles } from '../../../shared/themes/index.js';
+import { faceZonesFor } from '../../../shared/captions/plan.js';
+import { safeArea } from '../../../shared/captions/style.js';
 import { countMatches, replaceInCaptions } from '../utils/findReplace.js';
 import SpellCheck from '../components/editor/SpellCheck.jsx';
 import { trackFeature } from '../utils/track.js';
@@ -58,7 +64,7 @@ function toForm(clip) {
 }
 
 const r3 = (n) => Math.round(n * 1000) / 1000;
-const TABS = [{ id: 'frame', label: 'Frame', Icon: Frame }, { id: 'captions', label: 'Captions', Icon: CaptionsIcon }, { id: 'export', label: 'Audio & export', Icon: Download }];
+const TABS = [{ id: 'frame', label: 'Frame', Icon: Frame }, { id: 'theme', label: 'Theme', Icon: Clapperboard }, { id: 'captions', label: 'Captions', Icon: CaptionsIcon }, { id: 'export', label: 'Audio & export', Icon: Download }];
 
 /** A labelled group of buttons (not a <label>, so a click on the heading does not press the first button). */
 function Group({ label, children }) {
@@ -112,6 +118,10 @@ export default function ClipEditor() {
   const [wave, setWave] = useState(null); // the clip's own waveform { peaks, start, end }
   const [waves, setWaves] = useState({}); // waveforms of the music / sound-effect files, by asset id
   const [templates, setTemplates] = useState(loadTemplates);
+  const [myThemes, setMyThemes] = useState([]); // the user's saved themes (kept on the server, for every clip)
+  const [still, setStill] = useState(null); // a frame of this clip, shown on the theme cards
+  const [showSafe, setShowSafe] = useState(false);
+  const pictureRef = useRef(null);
   const fileRef = useRef(null);
   const [previewRoom, setPreviewRoom] = useState(0); // width available for the preview inside its card, in px
   const previewWatch = useRef(null);
@@ -148,6 +158,7 @@ export default function ClipEditor() {
   }, [clipId]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { metaApi.capabilities().then(setCaps).catch(() => {}); }, []);
+  useEffect(() => { themesApi.list().then(setMyThemes).catch(() => {}); }, []);
   useRealtimeEvent('export:update', (e) => { if (e.clip === clipId) setExports((list) => (list.some((x) => x.id === e.id) ? list.map((x) => (x.id === e.id ? e : x)) : [e, ...list])); });
   // Smart framing runs in the preview job after a layout change: pick up the new shots when they arrive (unless the user is mid-edit).
   useRealtimeEvent('clip:update', (c) => {
@@ -423,8 +434,8 @@ export default function ClipEditor() {
   };
   const applyStyleToAll = () => {
     const st = form.editor.captionStyle;
-    const style = { ...pickStyle(st), uppercase: typeof st.uppercase === 'boolean' ? st.uppercase : st.animation === 'comic' };
-    return toOtherClips('Use this caption look (and captions on / off) on every other clip of this project? Their own caption look is replaced.', () => ({ editor: { captionsEnabled: form.editor.captionsEnabled, captionStyle: style } }), (n) => (n ? `Caption look applied to ${plural(n, 'other clip')}${dirty ? '. Save this clip to keep it here too.' : ''}` : 'This project has no other clips'));
+    const style = replaceStyle({ ...pickStyle(st), uppercase: typeof st.uppercase === 'boolean' ? st.uppercase : st.animation === 'comic' });
+    return toOtherClips('Use this caption look and reel theme (and captions on / off) on every other clip of this project? Their own look is replaced.', () => ({ editor: { captionsEnabled: form.editor.captionsEnabled, captionStyle: style, theme: form.editor.theme || null } }), (n) => (n ? `Caption look and theme applied to ${plural(n, 'other clip')}${dirty ? '. Save this clip to keep it here too.' : ''}` : 'This project has no other clips'));
   };
   const applyExportToAll = () => toOtherClips(`Use ${form.editor.aspectRatio}, ${form.editor.resolution}, ${form.editor.format} on every other clip of this project?`, () => ({ editor: { aspectRatio: form.editor.aspectRatio, resolution: form.editor.resolution, format: form.editor.format } }), (n) => (n ? `Export settings applied to ${plural(n, 'other clip')}` : 'This project has no other clips'));
   const replaceHere = () => {
@@ -517,6 +528,57 @@ export default function ClipEditor() {
     } catch (e) { dispatch(toast.error(errorMessage(e))); }
   };
 
+  // ---- reel theme ----
+  const theme = form?.editor.theme || null;
+  // the theme's clock is the finished video's (pauses cut out), as in the export
+  const themeClip = form ? { in: form.start, out: form.end, cuts: (extras?.video?.find((v) => v.kind === 'clip' && v.clip === clipId) || extras?.video?.[0])?.cuts || [] } : null;
+  const themed = useThemeLook(theme, themeClip ? cutTime(themeClip, Math.max(0, current - form.start)) : 0, themeClip ? keptDuration(themeClip) : 1);
+  const cardScene = theme?.scene?.type === 'card';
+  // faces of the first shot, the same bands the export keeps centred captions off
+  const faceZones = useMemo(() => {
+    if (!source || !form || cardScene) return [];
+    return faceZonesFor(computeLayoutAt(source, form.framing, form.start, { aspectRatio: form.editor.aspectRatio, focusX: form.editor.focusX, focusY: form.editor.focusY, resolution: form.editor.resolution }));
+  }, [source, form, cardScene]);
+  /** A small picture of the frame on screen, for the theme cards. */
+  const snapStill = useCallback(() => {
+    try {
+      const canvas = pictureRef.current?.querySelector('canvas');
+      if (!canvas?.width) return;
+      const small = document.createElement('canvas');
+      small.width = 270; small.height = Math.round((270 * canvas.height) / canvas.width);
+      small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
+      setStill(small.toDataURL('image/jpeg', 0.8));
+    } catch { /* the cards keep their plain backdrop */ }
+  }, []);
+  useEffect(() => { if (tab === 'theme' && !still && !videoBusy) snapStill(); }, [tab, still, videoBusy, snapStill]);
+  const putTheme = (t) => {
+    trackFeature('reel-theme');
+    const r = applyTheme(t);
+    update({ editor: { ...form.editor, captionStyle: r.captionStyle, theme: r.theme } }, '');
+    dispatch(toast.success(`Theme "${t.name}" is on this clip. Your caption text is unchanged. Press Save to keep it.`));
+  };
+  const setTheme = (next, label = '') => update({ editor: { ...form.editor, theme: next } }, label);
+  const saveTheme = async (name) => {
+    try {
+      const t = theme || {};
+      const made = await themesApi.create({ name, caption: pickStyle(form.editor.captionStyle), theme: { effects: t.effects || {}, scene: t.scene || {}, ...(t.transition ? { transition: t.transition } : {}), ...(t.title ? { title: t.title } : {}) } });
+      setMyThemes((list) => [made, ...list]);
+      dispatch(toast.success(`Saved "${name}" to My themes. It is there for every clip.`));
+    } catch (e) { dispatch(toast.error(errorMessage(e))); }
+  };
+  const deleteTheme = async (t) => {
+    if (!window.confirm(`Delete your theme "${t.name}"? Clips that already use it keep their look.`)) return;
+    try { await themesApi.remove(t.key); setMyThemes((list) => list.filter((x) => x.key !== t.key)); } catch (e) { dispatch(toast.error(errorMessage(e))); }
+  };
+  const addThemeTitles = () => {
+    const it = extras ? extras.video.find((v) => v.kind === 'clip' && v.clip === clipId) || extras.video[0] : null;
+    if (!it || !theme) return;
+    const titles = themeTitles(theme, { clipTitle: form.title, duration: form.end - form.start, newId });
+    if (!titles.length) { dispatch(toast.info('Give the clip a title first: it becomes the opening title.')); return; }
+    changeExtras({ ...extras, video: extras.video.map((v) => (v.id === it.id ? { ...v, texts: [...(v.texts || []), ...titles] } : v)) }, '');
+    dispatch(toast.success(`${titles.length === 1 ? 'Opening title' : 'Opening and closing titles'} added. Edit or move them under Titles.`));
+  };
+
   if (error) return <div className="page"><ErrorState message={error} onRetry={load} /></div>;
   if (!data || !form || !source || !layout) return <LoadingState label="Loading clip…" />;
 
@@ -569,6 +631,8 @@ export default function ClipEditor() {
   const assetKind = (id) => assets.find((a) => a.id === id)?.kind;
   const videoSrc = proxyOn ? projectsApi.proxyUrl(project.id) : projectsApi.sourceUrl(project.id);
 
+  const captionLayer = (layer) => form.editor.captionsEnabled && !liveOverlays.some((o) => o.hideCaptions) && <CaptionOverlay captions={relCaptions} current={relNow} style={styleBase} layout={layout} scale={previewScale} defaultFont={caps?.defaultFont} faces={faceZones} layer={layer} card={cardScene} />;
+  const safe = safeArea(layout, true);
   const selOverlay = extrasSub?.kind === 'overlay' ? liveOverlays.find((o) => o.id === extrasSub.id) : null;
 
   return (
@@ -596,7 +660,7 @@ export default function ClipEditor() {
         {/* Preview */}
         <div className="min-w-0">
           <div ref={previewBox} className="card-surface flex flex-col items-center p-3 sm:p-4">
-            <div className="relative overflow-hidden rounded-lg bg-black" style={{ width: layout.width * previewScale, height: layout.height * previewScale, maxWidth: '100%' }}>
+            <div className="relative isolate overflow-hidden rounded-lg bg-black" style={{ width: layout.width * previewScale, height: layout.height * previewScale, maxWidth: '100%' }}>
               <video
                 ref={videoRef}
                 src={videoSrc}
@@ -616,19 +680,25 @@ export default function ClipEditor() {
               {/* with pauses cut, music runs on the finished video's clock (it keeps playing across a cut, as in the export) */}
               {extrasItem && [...(extrasItem.music || []), ...(extrasItem.sfx || [])].map((x) => <AttachmentAudio key={x.id} item={relCuts.length ? { ...x, at: cutTime(cutItem, x.at || 0) } : x} rel={relCuts.length ? outNow : relNow} playing={playing} clipDur={finalDur} />)}
               {/* punch-in zoom: the picture moves closer around the same point the export zooms to */}
+              {/* reel theme, stage 1: grade and effects on the picture, and the picture card with the caption lines that go behind it */}
+              <ThemePicture themed={themed} width={layout.width * previewScale} height={layout.height * previewScale} back={captionLayer('back')}>
               <div style={{ transform: zoomNow > 1.0005 ? `scale(${zoomNow})` : undefined, transformOrigin: `${ZOOM_ORIGIN.x * 100}% ${ZOOM_ORIGIN.y * 100}%` }} data-testid="preview-zoom" data-zoom={zoomNow.toFixed(3)}>
                 {/* studio look: a close match of the export's grade and light, drawn with CSS */}
-                <div className="relative" data-testid="preview-look" data-look={look.enabled ? 'on' : 'off'} style={look.enabled ? { filter: `contrast(${(1 + 0.12 * look.amount).toFixed(3)}) saturate(${(1 + 0.22 * look.amount).toFixed(3)}) brightness(${(1 + 0.06 * look.faceLight).toFixed(3)})` } : undefined}>
+                <div ref={pictureRef} className="relative" data-testid="preview-look" data-look={look.enabled ? 'on' : 'off'} style={look.enabled ? { filter: `contrast(${(1 + 0.12 * look.amount).toFixed(3)}) saturate(${(1 + 0.22 * look.amount).toFixed(3)}) brightness(${(1 + 0.06 * look.faceLight).toFixed(3)})` } : undefined}>
                   <LayoutCanvas videoRef={videoRef} layout={layout} displayWidth={layout.width * previewScale} displayHeight={layout.height * previewScale} sourceWidth={source.width} />
                   {look.enabled && look.faceLight > 0 && <div className="pointer-events-none absolute inset-0" style={{ background: `radial-gradient(ellipse 85% 60% at ${look.lightX * 100}% ${look.lightY * 100}%, rgba(0,0,0,0) 35%, rgba(0,0,0,${(0.75 * look.faceLight).toFixed(2)}) 100%)` }} />}
                 </div>
               </div>
+              </ThemePicture>
               {/* overlays sit under the captions, as in the export (captions are burned last) */}
               {liveOverlays.map((o) => <OverlayVideo key={o.id} overlay={o} rel={relNow} clipDur={duration} playing={playing} selected={extrasSub?.id === o.id} image={assetKind(o.asset) === 'image'} />)}
               {bar?.enabled && <div className="pointer-events-none absolute left-0 z-10" data-testid="preview-progress" style={{ [bar.position === 'top' ? 'top' : 'bottom']: 0, height: `${(bar.height ?? 0.004) * 100}%`, width: `${Math.min(100, (outNow / Math.max(0.1, finalDur)) * 100)}%`, background: bar.color || '#FFD400' }} />}
-              {form.editor.captionsEnabled && !liveOverlays.some((o) => o.hideCaptions) && <CaptionOverlay captions={relCaptions} current={Math.max(0, current - form.start)} style={styleBase} layout={layout} scale={previewScale} />}
               <PreviewDrag layout={layout} source={source} scale={previewScale} targets={dragTargets} focus={{ x: form.editor.focusX, y: form.editor.focusY }} onRegion={dragRegion} onFocus={(pos) => updateEditor(pos)} overlay={selOverlay} onOverlayBox={(box) => changeExtras(updateAttachment(extras, extrasItem.id, 'overlay', selOverlay.id, { box }), 'Move overlay box')} />
               {extrasItem && <TitleLayer texts={extrasItem.texts} rel={relNow} clipDur={duration} frameHeight={layout.height * previewScale} defaultFont={caps?.defaultFont} selectedId={extrasSub?.kind === 'text' ? extrasSub.id : null} onSelect={(t) => setExtrasSub({ kind: 'text', id: t.id })} onMove={(t, pos) => changeExtras(updateAttachment(extras, extrasItem.id, 'text', t.id, pos), 'Move title')} />}
+              {/* reel theme, stage 2: light leak, grain, bars and fades over everything but the captions, which are burned last */}
+              <ThemeFinish themed={themed} width={layout.width * previewScale} height={layout.height * previewScale} />
+              <div className="pointer-events-none absolute inset-0" style={{ zIndex: 26 }}>{captionLayer('front')}</div>
+              {showSafe && safe.tall && <><div className="pointer-events-none absolute inset-x-0 top-0 z-30 border-b border-dashed border-white/80 bg-red-500/25" style={{ height: `${safe.top * 100}%` }} data-testid="safe-zone" /><div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 border-t border-dashed border-white/80 bg-red-500/25" style={{ height: `${(1 - safe.bottom) * 100}%` }} /></>}
               {(videoBusy || videoError) && <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center gap-2 bg-black/50 px-3 text-center text-xs text-white" data-testid="video-loading" role="status">{videoError ? 'The video could not be loaded.' : <><Spinner /> Loading video…</>}</div>}
             </div>
             <div className="mt-3 flex w-full items-center gap-2">
@@ -759,7 +829,7 @@ export default function ClipEditor() {
         {/* Controls */}
         <aside className="min-w-0 space-y-4">
           <div role="tablist" aria-label="Settings" className="tabs tabs-boxed">
-            {TABS.map(({ id, label, Icon }) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={`tab h-auto min-h-8 flex-1 flex-nowrap gap-1.5 whitespace-nowrap px-2 text-xs sm:text-sm ${tab === id ? 'tab-active' : ''}`} onClick={() => setTab(id)}><Icon size={14} /> {label}</button>)}
+            {TABS.map(({ id, label, Icon }) => <button key={id} type="button" role="tab" aria-selected={tab === id} className={`tab h-auto min-h-8 flex-1 flex-nowrap gap-1.5 whitespace-nowrap px-1.5 text-xs ${tab === id ? 'tab-active' : ''}`} onClick={() => setTab(id)}><Icon size={14} /> {label}</button>)}
           </div>
           {tab === 'frame' && (
             <>
@@ -862,6 +932,13 @@ export default function ClipEditor() {
             </>
           )}
 
+          {tab === 'theme' && (
+            <>
+              <ThemeLibrary theme={theme} frame={layout} still={still} captions={relCaptions} defaultFont={caps?.defaultFont} custom={myThemes} onApply={putTheme} onReset={putTheme} onRemove={() => setTheme(null)} onSave={saveTheme} onDeleteCustom={deleteTheme} onAddTitles={addThemeTitles} onRefreshStill={snapStill} />
+              <EffectsPanel theme={theme} onChange={setTheme} />
+            </>
+          )}
+
           {tab === 'captions' && (
           <div className="card-surface p-4" data-testid="caption-settings">
             <h2 className="mb-2 font-semibold">Captions</h2>
@@ -877,12 +954,14 @@ export default function ClipEditor() {
             <Group label="Position"><PositionPicker value={styleBase.position} onChange={(position) => updateStyle({ position })} /></Group>
             <Group label="Text style"><StyleToggles style={styleBase} uppercase={upperOn} onChange={(patch) => updateStyle(patch)} /></Group>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              <Field label={`Font size ${styleBase.fontSize}`}><input type="range" min="12" max="120" className="range range-xs" value={styleBase.fontSize} onChange={(e) => updateStyle({ fontSize: Number(e.target.value) })} /></Field>
+              <Field label={`Font size ${styleBase.fontSize}`}><input type="range" min="12" max="160" className="range range-xs" value={styleBase.fontSize} onChange={(e) => updateStyle({ fontSize: Number(e.target.value) })} /></Field>
               {(caps?.fonts?.length || 0) > 1 && <Field label="Font"><select className="select select-bordered select-sm w-full" value={styleBase.font || ''} onChange={(e) => updateStyle({ font: e.target.value || null })} aria-label="Caption font"><option value="">Default ({caps.defaultFont})</option>{caps.fonts.filter((f) => f !== caps.defaultFont).map((f) => <option key={f} value={f} style={{ fontFamily: `"${f}"` }}>{f}</option>)}</select></Field>}
               <Field label="Words per line"><select className="select select-bordered select-sm w-full" value={styleBase.maxWordsPerLine || 4} onChange={(e) => updateStyle({ maxWordsPerLine: Number(e.target.value) })} disabled={currentAnimation === 'none'}>{[1, 2, 3, 4, 5, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field>
               <Field label="Text colour"><input type="color" className="h-8 w-full cursor-pointer rounded" value={styleBase.fontColor} onChange={(e) => updateStyle({ fontColor: e.target.value.toUpperCase() })} /></Field>
               <Field label="Highlight colour"><input type="color" className="h-8 w-full cursor-pointer rounded" value={styleBase.highlightColor || '#FFD400'} onChange={(e) => updateStyle({ highlightColor: e.target.value.toUpperCase() })} disabled={currentAnimation === 'none' || currentAnimation === 'reveal'} /></Field>
             </div>
+            <CaptionDesign style={styleBase} fonts={caps?.fonts || []} defaultFont={caps?.defaultFont} cardScene={cardScene} frameTall={safe.tall} onChange={(patch, label) => update({ editor: { ...form.editor, captionStyle: { ...form.editor.captionStyle, ...patch } } }, label)} />
+            {safe.tall && <label className="label cursor-pointer justify-start gap-2 py-1"><input type="checkbox" className="toggle toggle-sm" checked={showSafe} onChange={(e) => setShowSafe(e.target.checked)} /><span className="label-text">Show Instagram&apos;s covered areas on the preview</span></label>}
           </div>
           )}
 

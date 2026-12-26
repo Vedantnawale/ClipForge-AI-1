@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config/env.js';
 import { ProcessingError, CancelledError } from './errors.js';
+import { themePicture, themeFinish, hasEffects } from './themeFilters.js';
 
 /**
  * FFmpeg / FFprobe helpers. Every command is built as an argument array and
@@ -301,6 +302,11 @@ export function lookFilters(look, width, height) {
 
 function clamp01(n) { return Math.max(0, Math.min(1, Number(n) || 0)); }
 
+/** The libass filter for a caption file; `fontsDir` makes the bundled fonts available to it. */
+export function subtitlesFilter(assPath, fontsDir) {
+  return `subtitles='${escapeFilterPath(assPath)}'${fontsDir ? `:fontsdir='${escapeFilterPath(fontsDir)}'` : ''}`;
+}
+
 /** Escape a path for use inside an ffmpeg filter option value. */
 export function escapeFilterPath(p) {
   return String(p).replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "\\'").replace(/\[/g, '\\[').replace(/\]/g, '\\]').replace(/,/g, '\\,').replace(/;/g, '\\;');
@@ -428,21 +434,27 @@ export function encodingArgs({ format = 'mp4', fast = false, preset = 'veryfast'
  *              keyframes) and the pieces are concatenated, so the layout can
  *              change at every camera cut without touching the audio.
  * `assPath` is optional.
+ *
+ * `theme` (see shared/themes) adds its picture effects and scene; `assBackPath`
+ * holds the captions that go behind the picture card of a card scene, `fontsDir`
+ * the folder of the bundled caption fonts and `fps` the frame rate of the source
+ * (a card scene is built on a generated page, which needs one).
  */
-export function buildRenderArgs({ input, output, start, end, frame, layout, segments, assPath, audioEnabled = true, volume = 1, format = 'mp4', hasAudio = true, preset = 'veryfast', crf = 23, fast = false, still = false }) {
+export function buildRenderArgs({ input, output, start, end, frame, layout, segments, assPath, audioEnabled = true, volume = 1, format = 'mp4', hasAudio = true, preset = 'veryfast', crf = 23, fast = false, still = false, theme = null, assBackPath = null, fontsDir = null, fps = 30 }) {
   if (!(end > start)) throw new ProcessingError('Invalid clip range', { code: 'BAD_RANGE' });
   const duration = end - start;
   const segs = (segments || []).filter((s) => s?.layout?.bands?.length && s.end > s.start);
   const lay = (segs.length ? segs[0].layout : null) || layout || (frame ? { width: frame.width, height: frame.height, stack: null, bands: [{ crop: frame.crop, out: { x: 0, y: 0, w: frame.width, h: frame.height }, mode: 'crop', needsCrop: frame.needsCrop }] } : null);
   if (!lay?.bands?.length) throw new ProcessingError('A frame, layout or segments are required', { code: 'BAD_FRAME' });
   const post = [];
-  if (assPath) post.push(`subtitles='${escapeFilterPath(assPath)}'`);
+  if (assPath) post.push(subtitlesFilter(assPath, fontsDir));
   post.push('format=yuv420p');
+  const themed = !still && hasEffects(theme);
 
   const args = ['-hide_banner', '-nostdin', '-y', '-ss', start.toFixed(3), '-i', input, '-t', duration.toFixed(3)];
   const single = segs.length <= 1;
   const only = single ? (segs[0]?.layout || lay) : null;
-  if (single && isSimple(only)) {
+  if (single && isSimple(only) && !themed) {
     const b = only.bands[0];
     const filters = [];
     const moving = b.keyframes?.length > 1;
@@ -452,7 +464,18 @@ export function buildRenderArgs({ input, output, start, end, frame, layout, segm
     args.push('-vf', filters.join(','));
   } else {
     const parts = single ? layoutChain(only, '[0:v]', '[v]', '') : framedChain('[0:v]', '[v]', '', { segments: segs, duration });
-    parts.push(`[v]${post.join(',')}[vout]`);
+    let cur = '[v]';
+    if (themed) {
+      // the theme works on a steady frame rate and square pixels, like the timeline render
+      const W = (only || lay).width, H = (only || lay).height;
+      const rate = fps > 0 ? Math.round(fps * 1000) / 1000 : 30;
+      parts.push(`[v]fps=${rate},format=yuv420p,setsar=1[vn]`);
+      const pic = themePicture({ theme, W, H, fps: rate, duration, inLabel: '[vn]', assBackPath, fontsDir });
+      const fin = themeFinish({ theme, W, H, fps: rate, duration, inLabel: pic.out });
+      parts.push(...pic.parts, ...fin.parts);
+      cur = fin.out;
+    }
+    parts.push(`${cur}${post.join(',')}[vout]`);
     args.push('-filter_complex', parts.join(';'), '-map', '[vout]');
     if (audioEnabled && hasAudio && !still) args.push('-map', '0:a:0');
   }

@@ -123,6 +123,15 @@ export const assetsApi = {
   waveform: (id) => api.get(`/assets/${id}/waveform`, { timeout: 5 * 60_000 }).then((r) => r.data),
 };
 
+/** The user's own reel themes (the built-in ones ship with the app). */
+export const themesApi = {
+  list: () => api.get('/themes').then((r) => r.data.themes),
+  create: (body) => api.post('/themes', body).then((r) => r.data.theme),
+  remove: (id) => api.delete(`/themes/${id}`),
+};
+/** Address of a bundled font file (see shared/fonts). */
+export const fontUrl = (file) => `${api.defaults.baseURL}/meta/fonts/${encodeURIComponent(file)}`;
+
 export const metaApi = {
   health: () => api.get('/meta/health', { validateStatus: () => true }).then((r) => r.data),
   capabilities: () => api.get('/meta/capabilities').then((r) => r.data),

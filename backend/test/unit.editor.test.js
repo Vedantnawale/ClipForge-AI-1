@@ -46,7 +46,9 @@ describe('titles, zooms and the rest in the timeline render', () => {
   test('a punch-in zoom scales the joined picture per frame and crops back to the frame', () => {
     const { fc } = graph({ items: [item('a', 10)], zooms: [{ start: 2, in: 0, out: 1.5, amount: 0.2 }] });
     assert.match(fc, /scale=w='iw\*\(1\+0\.200\*clip\(\(t-2\)\/0\.250,0,1\)\*clip\(\(3\.500-t\)\/0\.250,0,1\)\)'/);
-    assert.match(fc, /eval=frame,crop=720:1280:\(iw-720\)\*0\.5:\(ih-1280\)\*0\.4\[vz\]/);
+    // the crop follows the zoom (its own `iw` would be the size before zooming, which pins the zoom to the top-left corner)
+    assert.match(fc, /eval=frame,crop=720:1280:x='720\*\(\(1\+0\.200\*clip[^']+\)-1\)\*0\.5':y='1280\*\(\(1\+0\.200\*clip[^']+\)-1\)\*0\.4'\[vz\]/);
+    assert.doesNotMatch(fc, /\(iw-720\)/);
   });
   test('no zoom, bar or audio clean-up leaves the graph as it was', () => {
     const { fc } = graph({ items: [item('a', 10)] });

@@ -3,7 +3,7 @@
  * the pure editing operations the timeline page applies to a composition.
  * Keep the maths in sync with the backend so the editor shows what renders.
  */
-export const TRANSITION_TYPES = ['fade', 'dissolve', 'zoom', 'slideleft', 'slideright', 'slideup', 'slidedown', 'wipe', 'blur'];
+export const TRANSITION_TYPES = ['fade', 'dissolve', 'zoom', 'slideleft', 'slideright', 'slideup', 'slidedown', 'wipe', 'blur', 'flash', 'pixelize', 'circle'];
 export const TRANSITION_INFO = {
   fade: { label: 'Fade out / in', description: 'Fades to black and back in.' },
   dissolve: { label: 'Cross dissolve', description: 'The two shots blend into each other.' },
@@ -14,6 +14,9 @@ export const TRANSITION_INFO = {
   slidedown: { label: 'Slide down', description: 'The next shot pushes in from the top.' },
   wipe: { label: 'Wipe', description: 'A straight edge reveals the next shot.' },
   blur: { label: 'Blur', description: 'Blurs through to the next shot.' },
+  flash: { label: 'Flash', description: 'A quick flash of white between the shots.' },
+  pixelize: { label: 'Pixelize', description: 'The picture breaks into blocks and re-forms as the next shot.' },
+  circle: { label: 'Circle', description: 'The next shot opens from the middle in a circle.' },
 };
 /**
  * How a picture-in-picture overlay can appear and disappear (mirror of the
@@ -381,6 +384,8 @@ export function toPatch(comp) {
     progressBar: { enabled: Boolean(comp.progressBar?.enabled), color: comp.progressBar?.color || '#FFD400', position: comp.progressBar?.position === 'top' ? 'top' : 'bottom', height: comp.progressBar?.height ?? 0.004 },
     audioFx: { ducking: Boolean(comp.audioFx?.ducking), duckAmount: comp.audioFx?.duckAmount ?? 0.6, normalize: Boolean(comp.audioFx?.normalize), denoise: Boolean(comp.audioFx?.denoise) },
     look: { enabled: Boolean(comp.look?.enabled), amount: comp.look?.amount ?? 0.6, faceLight: comp.look?.faceLight ?? 0.6, lightX: comp.look?.lightX ?? 0.5, lightY: comp.look?.lightY ?? 0.36 },
+    // the reel theme (a clip's own timeline gets it from the clip's settings; a project timeline sets it itself)
+    ...(comp.theme !== undefined ? { theme: comp.theme || null } : {}),
   };
 }
 

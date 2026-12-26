@@ -50,6 +50,8 @@ const schema = z.object({
   LLM_MODEL: z.string().default('llama3.2'),
 
   CAPTION_FONT: z.string().default('DejaVu Sans'),
+  /** Folder of the bundled caption fonts; empty = shared/fonts of this checkout. */
+  FONTS_DIR: z.string().default(''),
 
   // admin panel and analytics
   ADMIN_EMAILS: z.string().default(''), // comma-separated emails that are admins without a database change
@@ -74,6 +76,8 @@ export const config = {
   backendRoot,
   mediaDir: path.isAbsolute(env.MEDIA_DIR) ? env.MEDIA_DIR : path.resolve(backendRoot, env.MEDIA_DIR),
   maxUploadBytes: Math.floor(env.MAX_UPLOAD_MB * 1024 * 1024),
+  /** The bundled caption fonts (libass reads this folder; the editor loads the same files). */
+  fontsDir: env.FONTS_DIR ? path.resolve(backendRoot, env.FONTS_DIR) : path.resolve(backendRoot, '..', 'shared', 'fonts'),
 };
 
 export default config;
